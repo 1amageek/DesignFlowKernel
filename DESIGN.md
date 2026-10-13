@@ -57,6 +57,16 @@ regression evidence. Host owns separate-store/process admission, actual
 ToolQualification remains the independent trust authority; its public contract
 is consumed through the pinned dependency, without duplicating qualification policy.
 
+Native compatibility adoption pins CircuiteFoundation `c952ac5` and
+ToolQualification `4a2f804`. The Foundation change is limited to Linux secure
+filesystem handling; kernel lifecycle, public contracts and persisted schemas
+remain unchanged. A fixed Swift 6.4.0 build consumes clean normal checkouts without
+automatic resolution. Existing original-retention tests verify decoded completed
+evidence and rejection after missing or altered original bytes.
+[Compatibility evidence](../.verification/runs/s3-stageIII-20261013-2e1f3af7/s3m-flow-native/proof.json)
+reuses the unchanged `flow03k` lifecycle and package proofs. This Native library
+scope adds no host process, CLI, portable or physical qualification claim.
+
 ## Responsibility boundary
 
 DesignFlowKernel coordinates a semiconductor design flow. It does not
