@@ -32,11 +32,12 @@ public struct DefaultFlowGateApprovalRecorder: FlowGateApprovalRecording {
         guard stage.gates.contains(where: { $0.gateID == "approval" }) else {
             throw FlowGateApprovalError.approvalGateNotFound(request.stageID)
         }
-        guard !ledger.approvals.contains(where: { $0.stageID == request.stageID }) else {
-            throw FlowRunLedgerPersistenceError.duplicateApprovalID(
-                runID: request.runID,
-                approvalID: request.stageID
-            )
+        if let previous = ledger.approvals.first(where: { $0.stageID == request.stageID }) {
+            guard previous.verdict == .rejected, request.verdict != .rejected else {
+                throw FlowRunLedgerPersistenceError.duplicateApprovalID(runID: request.runID,
+                    approvalID: request.stageID)
+            }
+            return try await reviseRejectedApproval(request, previous: previous, ledger: ledger)
         }
         let planPath = "runs/\(request.runID)/plan.json"
         let resultPath = "runs/\(request.runID)/stages/\(request.stageID)/result.json"
@@ -201,5 +202,49 @@ public struct DefaultFlowGateApprovalRecorder: FlowGateApprovalRecording {
             workspaceID: request.workspaceID
         )
         return FlowGateApprovalResult(approval: persistedApproval, summary: summary)
+    }
+
+    private func reviseRejectedApproval(_ request: FlowGateApprovalRequest,
+        previous: FlowApprovalRecord, ledger: FlowRunLedger) async throws -> FlowGateApprovalResult {
+        let reviewedContent = try await approvalPersistence.loadArtifactContent(for: previous.evidence.stageResult)
+        guard UInt64(reviewedContent.count) == previous.evidence.stageResult.reference.byteCount,
+              try SHA256ContentDigester().digest(data: reviewedContent) == previous.evidence.stageResult.reference.digest else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(
+                path: previous.evidence.stageResult.availabilityDescription, reason: "reviewed-result-mismatch")
+        }
+        let original = try JSONDecoder().decode(FlowStageResult.self, from: reviewedContent)
+        let approval = FlowApprovalRecord(runID: request.runID, stageID: request.stageID,
+            verdict: request.verdict.approvalRecordVerdict, reviewer: request.reviewer,
+            reviewerKind: request.reviewerKind, note: request.note, createdAt: request.decidedAt,
+            evidence: previous.evidence)
+        try FlowRejectedApprovalRevision.validate(approval: approval, previousApproval: previous,
+            current: ledger, expectedRevision: ledger.runManifest.revision, reviewedResult: original)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let content = try encoder.encode(approval)
+        let descriptor = ArtifactDescriptor(role: .output, kind: .report, format: .json)
+        let reference = try ArtifactReference(digest: SHA256ContentDigester().digest(data: content),
+            byteCount: UInt64(content.count), descriptor: descriptor)
+        let digest = reference.digest.hexadecimalValue
+        let path = "runs/\(request.runID)/approvals/history/\(request.stageID)-\(digest).json"
+        let decisionKind: FlowRunReviewDecisionKind = request.verdict == .waived ? .waiver : .approval
+        let action = FlowRunActionRecord(actionID: "approval-\(request.stageID)-\(digest)",
+            runID: request.runID, stageID: request.stageID,
+            actor: FlowRunActor(kind: request.reviewerKind, identifier: request.reviewer),
+            actionKind: decisionKind.rawValue, status: .succeeded,
+            inputs: [previous.evidence.plan.reference, previous.evidence.stageResult.reference],
+            outputs: [reference], context: FlowRunActionContext(reviewDecision: .init(kind: decisionKind,
+                decision: request.verdict.rawValue, targetID: request.stageID, targetPath: path, reason: request.note)),
+            createdAt: request.decidedAt)
+        let persisted = try await approvalPersistence.reviseRejectedApprovalArtifact(content: content,
+            logicalID: "approval-\(request.stageID)-\(digest)",
+            relativePath: artifactLocationValidator.relativePath(boundTo: path), descriptor: descriptor,
+            producer: nil, approval: approval, action: action,
+            expectedRevision: ledger.runManifest.revision, previousApproval: previous)
+        guard persisted.approvals.filter({ $0.stageID == request.stageID }) == [approval] else {
+            throw FlowGateApprovalError.approvalRecordNotPersisted(runID: request.runID, stageID: request.stageID)
+        }
+        return FlowGateApprovalResult(approval: approval,
+            summary: try await inspector.inspectRun(runID: request.runID, workspaceID: request.workspaceID))
     }
 }

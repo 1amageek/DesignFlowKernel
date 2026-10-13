@@ -150,6 +150,56 @@ private actor WaiverLedgerStore: FlowRunApprovalArtifactPersisting, FlowRunLedge
         return ledger
     }
 
+    func reviseRejectedApprovalArtifact(content: Data, logicalID: String,
+        relativePath: ArtifactRelativePath, descriptor: ArtifactDescriptor,
+        producer: ProducerIdentity?, approval: FlowApprovalRecord, action: FlowRunActionRecord,
+        expectedRevision: Int, previousApproval: FlowApprovalRecord) async throws -> FlowRunLedger {
+        func verified(_ binding: FlowArtifactBinding) throws -> Data {
+            guard let data = contentByAvailability[binding.availability],
+                  UInt64(data.count) == binding.reference.byteCount,
+                  try SHA256ContentDigester().digest(data: data) == binding.reference.digest else {
+                throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: binding.availabilityDescription,
+                    reason: "retained-decision-mismatch")
+            }
+            return data
+        }
+        let reviewedData = try verified(previousApproval.evidence.stageResult)
+        try FlowRejectedApprovalRevision.validate(approval: approval, previousApproval: previousApproval,
+            current: ledger, expectedRevision: expectedRevision,
+            reviewedResult: JSONDecoder().decode(FlowStageResult.self, from: reviewedData))
+        for artifact in ledger.artifacts { _ = try verified(artifact) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard content == (try encoder.encode(approval)),
+              let old = ledger.artifacts.first(where: { $0.logicalID == "approval-\(approval.stageID)" }),
+              try verified(old) == (try encoder.encode(previousApproval)) else {
+            throw FlowRunLedgerPersistenceError.actionArtifactBindingMismatch(runID: approval.runID, path: relativePath.stringValue)
+        }
+        let binding = try makeBinding(content: content, logicalID: logicalID,
+            relativePath: relativePath, descriptor: descriptor, producer: producer)
+        let path = "runs/\(approval.runID)/approvals/history/\(approval.stageID)-\(binding.reference.digest.hexadecimalValue).json"
+        guard relativePath.stringValue == path,
+              logicalID == "approval-\(approval.stageID)-\(binding.reference.digest.hexadecimalValue)",
+              action.outputs == [binding.reference], action.inputs == [approval.evidence.plan.reference, approval.evidence.stageResult.reference],
+              action.context.reviewDecision?.targetPath == path else {
+            throw FlowRunLedgerPersistenceError.actionArtifactBindingMismatch(runID: approval.runID, path: path)
+        }
+        let oldData = try verified(old)
+        let history = try FlowArtifactBinding(logicalID: old.logicalID, reference: old.reference,
+            availability: .local(artifactID: old.reference.id, rootID: old.requireLocalRootID(),
+                relativePath: FlowArtifactPath.relative("runs/\(approval.runID)/approvals/history/\(approval.stageID)-\(old.reference.digest.hexadecimalValue).json")),
+            producer: old.producer)
+        ledger.artifacts.removeAll { $0 == old }
+        ledger.artifacts += [history, binding]
+        ledger.approvals.removeAll { $0.stageID == approval.stageID }
+        ledger.approvals.append(approval)
+        ledger.actions.append(action)
+        ledger.runManifest.revision += 1
+        contentByAvailability[history.availability] = oldData
+        contentByAvailability[binding.availability] = content
+        return ledger
+    }
+
     func appendApprovalArtifact(
         content: Data,
         logicalID: String,

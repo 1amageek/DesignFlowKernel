@@ -69,6 +69,49 @@ the first application and later reuse. Host executor composition must forward
 `FlowStageApprovalValidating`; raw completion and actor labels establish neither
 independent tool qualification nor genuine human release authorization.
 
+### Rejected Decision Revision
+
+The only supported decision revision is the current rejected decision to approved
+or waived for the same run, stage, plan and immutable original reviewed-result
+bytes. `FlowRejectedApprovalRevision` owns the pure validator and legal rejected
+stage projection. That projection preserves the original artifacts and attempt
+history; its negative status never grants proof. The recorder uses the previous
+approval's retained review binding as authority, and accepts the current stage
+only when it equals that original result or its exact legal rejected projection.
+An approved or waived decision cannot be reversed through this operation.
+
+```text
+Original immutable review -> rejected active decision -> rejected stage projection
+                            -> exact revision + previous-decision CAS
+                            -> approved/waived active decision -> normal resume
+Old decision bytes/actions ---------------------------------> retained history
+```
+
+`FlowRunApprovalArtifactPersisting.reviseRejectedApprovalArtifact` is required
+without a default. Storage compares exact revision and active previous approval,
+invokes the pure validator, attests old/new/reference bytes and current decision
+projections, then commits all changes atomically. One active approval per stage
+remains in `ledger.approvals`. Old actions and reviewed snapshots remain intact;
+a new decision action and immutable history artifact are appended. The existing
+first-decision append operation remains unchanged.
+
+The active `runs/<run>/approvals/<stage>.json` is a derived current projection.
+History bytes use `runs/<run>/approvals/history/<stage>-<SHA256>.json`. Within this
+operation alone, the prior canonical decision binding moves to history with its
+same content reference, and the new history binding/action uses logical/action
+ID `approval-<stage>-<newDigest>`. The action target is the new history path. Storage
+regenerates the active projection and updates ledger/manifest in the same commit;
+it does not normalize or replace the stage result during decision recording.
+General save and first append cannot perform this migration. Missing, corrupt,
+stale, racing or changed-candidate evidence refuses before partial publication.
+Schema 4, approval record fields and CLI request schema remain unchanged.
+
+[Decision revision tests](Tests/DesignFlowKernelTests/FlowRejectedApprovalRevisionTests.swift)
+own reject/resume/revise/resume behavior, original artifact retention and validator
+refusal. Host owns durable history migration, separate-store races,
+byte attestation, and actual same-candidate CLI adoption. Host, Release and Studio
+must adopt the final public protocol after both lifecycle sprints are committed.
+
 Progress terminal status is derived from the latest run lifecycle epoch: a later
 runStarted supersedes an earlier runFinished for the same resumed run.
 

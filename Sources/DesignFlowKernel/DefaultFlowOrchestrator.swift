@@ -847,7 +847,16 @@ public struct DefaultFlowOrchestrator: Sendable {
 
         switch record.verdict {
         case .rejected:
-            return .rejected(rejectedStageResult(stageID: stage.stageID, record: record))
+            let content = try await infrastructure.loadArtifactContent(for: record.evidence.stageResult)
+            let original = try JSONDecoder().decode(FlowStageResult.self, from: content)
+            guard let current = try await loadPersistedStageResult(stageID: stage.stageID, runID: request.runID),
+                  current == original || current == FlowRejectedApprovalRevision.rejectedResult(from: original, approval: record),
+                  approvalBindingDiagnostic(record: record, planReference: planReference, resultContent: content) == nil else {
+                return .blocked(approvalBindingBlockedStageResult(stageID: stage.stageID,
+                    diagnostic: FlowDiagnostic(severity: .error, code: "APPROVAL_BINDING_MISMATCH",
+                        message: "Rejected decision no longer matches the exact reviewed result.")))
+            }
+            return .rejected(FlowRejectedApprovalRevision.rejectedResult(from: original, approval: record))
         case .approved, .waived:
             guard var reviewedResult = try await loadPersistedStageResult(
                 stageID: stage.stageID,
@@ -859,6 +868,17 @@ public struct DefaultFlowOrchestrator: Sendable {
                     message: "Approved stage \(stage.stageID) is missing its reviewed result."
                 )
                 return .blocked(approvalBindingBlockedStageResult(stageID: stage.stageID, diagnostic: diagnostic))
+            }
+            if reviewedResult.status == .failed,
+               reviewedResult.gates.contains(where: { $0.gateID == "approval" && $0.status == .failed }) {
+                let content = try await infrastructure.loadArtifactContent(for: record.evidence.stageResult)
+                let original = try JSONDecoder().decode(FlowStageResult.self, from: content)
+                guard try await retainedRejectionMatches(reviewedResult, original: original, approval: record) else {
+                    return .blocked(approvalBindingBlockedStageResult(stageID: stage.stageID,
+                        diagnostic: FlowDiagnostic(severity: .error, code: "APPROVAL_BINDING_MISMATCH",
+                            message: "Revised decision lacks its exact retained rejected projection.")))
+                }
+                reviewedResult = original
             }
             if isApprovalApplied(to: reviewedResult) {
                 let approvalInputContent: Data
@@ -1089,19 +1109,23 @@ public struct DefaultFlowOrchestrator: Sendable {
         return updated
     }
 
-    private func rejectedStageResult(
-        stageID: String,
-        record: FlowApprovalRecord
-    ) -> FlowStageResult {
-        let diagnostic = rejectedDiagnostic(record)
-        return FlowStageResult(
-            stageID: stageID,
-            status: .failed,
-            diagnostics: [diagnostic],
-            gates: [
-                FlowGateResult(gateID: "approval", status: .failed, diagnostics: [diagnostic]),
-            ]
-        )
+    private func retainedRejectionMatches(_ result: FlowStageResult,
+        original: FlowStageResult, approval: FlowApprovalRecord) async throws -> Bool {
+        let ledger = try await ledgerCoordinator.load(runID: approval.runID)
+        for action in ledger.actions.reversed() where action.stageID == approval.stageID
+            && action.context.reviewDecision?.decision == "rejected" {
+            guard action.outputs.count == 1,
+                  let binding = ledger.artifacts.first(where: { action.outputs.contains($0.reference) }),
+                  binding.role == .output, binding.kind == .report, binding.format == .json else { continue }
+            let content = try await infrastructure.loadArtifactContent(for: binding)
+            let rejection = try JSONDecoder().decode(FlowApprovalRecord.self, from: content)
+            if rejection.runID == approval.runID, rejection.stageID == approval.stageID,
+               rejection.verdict == .rejected, rejection.evidence == approval.evidence,
+               FlowRejectedApprovalRevision.rejectedResult(from: original, approval: rejection) == result {
+                return true
+            }
+        }
+        return false
     }
 
     private var approvalGateDiagnosticCodes: Set<String> {

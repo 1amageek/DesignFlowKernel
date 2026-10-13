@@ -221,6 +221,78 @@ actor TestFlowInfrastructure: FlowRunInfrastructure, FlowRunLedgerPersisting, Fl
         )
     }
 
+    func reviseRejectedApprovalArtifact(content: Data, logicalID: String,
+        relativePath: ArtifactRelativePath, descriptor: ArtifactDescriptor,
+        producer: ProducerIdentity?, approval: FlowApprovalRecord, action: FlowRunActionRecord,
+        expectedRevision: Int, previousApproval: FlowApprovalRecord) async throws -> FlowRunLedger {
+        let key = runKey(runID: approval.runID, projectRoot: projectRoot)
+        guard var current = ledgers[key] else {
+            throw FlowRunLedgerPersistenceError.resumeTargetNotFound(runID: approval.runID)
+        }
+        func verified(_ binding: FlowArtifactBinding) throws -> Data {
+            let data = try Data(contentsOf: artifactURL(relativePath: binding.requireLocalRelativePath()))
+            guard UInt64(data.count) == binding.reference.byteCount,
+                  try SHA256ContentDigester().digest(data: data) == binding.reference.digest else {
+                throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(
+                    path: binding.availabilityDescription, reason: "retained-decision-mismatch")
+            }
+            return data
+        }
+        for artifact in current.artifacts { _ = try verified(artifact) }
+        let reviewed = try JSONDecoder().decode(FlowStageResult.self, from: verified(previousApproval.evidence.stageResult))
+        try FlowRejectedApprovalRevision.validate(approval: approval, previousApproval: previousApproval,
+            current: current, expectedRevision: expectedRevision, reviewedResult: reviewed)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let oldContent = try encoder.encode(previousApproval)
+        let binding = try makeBinding(content: content, logicalID: logicalID,
+            relativePath: relativePath, descriptor: descriptor, producer: producer)
+        let path = "runs/\(approval.runID)/approvals/history/\(approval.stageID)-\(binding.reference.digest.hexadecimalValue).json"
+        guard content == (try encoder.encode(approval)), descriptor == ArtifactDescriptor(role: .output, kind: .report, format: .json),
+              logicalID == "approval-\(approval.stageID)-\(binding.reference.digest.hexadecimalValue)",
+              relativePath.stringValue == normalizedRelativePath(path),
+              action.runID == approval.runID, action.stageID == approval.stageID,
+              action.actionID == logicalID, action.outputs == [binding.reference],
+              action.inputs == [approval.evidence.plan.reference, approval.evidence.stageResult.reference],
+              action.context.reviewDecision?.targetPath == path,
+              action.context.reviewDecision?.decision == approval.verdict.rawValue,
+              !current.actions.contains(where: { $0.actionID == action.actionID }),
+              let oldBinding = current.artifacts.first(where: { $0.logicalID == "approval-\(approval.stageID)" }),
+              try verified(oldBinding) == oldContent else {
+            throw FlowRunLedgerPersistenceError.actionArtifactBindingMismatch(runID: approval.runID, path: path)
+        }
+        let oldPath = try FlowArtifactPath.relative("runs/\(approval.runID)/approvals/history/\(approval.stageID)-\(oldBinding.reference.digest.hexadecimalValue).json")
+        let history = try FlowArtifactBinding(logicalID: oldBinding.logicalID, reference: oldBinding.reference,
+            availability: .local(artifactID: oldBinding.reference.id,
+                rootID: oldBinding.requireLocalRootID(), relativePath: oldPath), producer: oldBinding.producer)
+        for (artifact, bytes) in [(history, oldContent), (binding, content)] {
+            let destination = try artifactURL(relativePath: artifact.requireLocalRelativePath())
+            if FileManager.default.fileExists(atPath: destination.path) {
+                guard try Data(contentsOf: destination) == bytes else {
+                    throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: destination.path,
+                        reason: "immutable-history-conflict")
+                }
+            }
+        }
+        // This unique-root fixture has one actor and no suspension in its transaction.
+        // Host owns durable cross-process transaction and recovery verification.
+        for (artifact, bytes) in [(history, oldContent), (binding, content)] {
+            let destination = try artifactURL(relativePath: artifact.requireLocalRelativePath())
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: destination, options: .atomic)
+            bindingsByContentID[artifact.reference.id] = artifact
+        }
+        current.artifacts.removeAll { $0 == oldBinding }
+        current.artifacts += [history, binding]
+        current.approvals.removeAll { $0.stageID == approval.stageID }
+        current.approvals.append(approval)
+        current.actions.append(action)
+        current.runManifest.artifacts = current.artifacts
+        current.runManifest.revision += 1
+        current.runManifest.updatedAt = max(Date(), current.runManifest.updatedAt)
+        return try storeLedger(current)
+    }
+
     func appendApprovalArtifact(
         content: Data,
         logicalID: String,
@@ -1037,14 +1109,16 @@ actor TestFlowInfrastructure: FlowRunInfrastructure, FlowRunLedgerPersisting, Fl
             ))
         }
         for approval in ledger.approvals {
-            generatedBindings.append(try writeProjectionReference(
-                approval,
-                id: "approval-\(approval.stageID)",
-                path: ".xcircuite/runs/\(ledger.runID)/approvals/\(approval.stageID).json",
-                role: .output,
-                to: runDirectory.appending(path: "approvals/\(approval.stageID).json"),
-                runID: ledger.runID
-            ))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let data = try encoder.encode(approval)
+            let path = try FlowArtifactPath.relative("runs/\(ledger.runID)/approvals/\(approval.stageID).json")
+            let destination = try artifactURL(relativePath: path)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: destination, options: .atomic)
+            generatedBindings.append(try makeBinding(content: data,
+                logicalID: "approval-\(approval.stageID)", relativePath: path,
+                descriptor: ArtifactDescriptor(role: .output, kind: .report, format: .json), producer: nil))
         }
         if !ledger.actions.isEmpty {
             generatedBindings.append(try writeJSONLinesReference(
