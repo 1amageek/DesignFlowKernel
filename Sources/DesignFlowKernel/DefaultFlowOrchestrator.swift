@@ -41,49 +41,67 @@ public struct DefaultFlowOrchestrator: Sendable {
         executors: [any FlowStageExecutor],
         artifactPreparer: (any FlowRunArtifactPreparing)? = nil
     ) async throws -> FlowRunResult {
+        try await run(request: request, toolRegistry: toolRegistry, healthResults: healthResults,
+            executors: executors, artifactPreparer: artifactPreparer, resumeLedger: nil)
+    }
+
+    func run(
+        request: FlowOperationRequest,
+        toolRegistry: ToolRegistry,
+        healthResults: [String: ToolHealthCheckResult],
+        executors: [any FlowStageExecutor],
+        artifactPreparer: (any FlowRunArtifactPreparing)?,
+        resumeLedger: FlowRunLedger?
+    ) async throws -> FlowRunResult {
         let runStartedAt = Date()
         try validate(request: request)
         let executorsByStageID = try indexExecutors(executors)
         try validateExecutorCoverage(request: request, executorsByStageID: executorsByStageID)
 
-        try await infrastructure.prepareRun(
-            runID: request.runID,
-            requireNew: !request.allowExistingRun
-        )
         let createdRun = !request.allowExistingRun
         var setupArtifacts: [FlowArtifactBinding] = []
+        let expectedLedger: FlowRunLedger?
         if request.allowExistingRun {
-            _ = try await ledgerCoordinator.load(runID: request.runID)
+            if let resumeLedger {
+                expectedLedger = resumeLedger
+            } else {
+                expectedLedger = try await ledgerCoordinator.load(runID: request.runID)
+            }
         } else {
+            expectedLedger = nil
+            try await infrastructure.prepareRun(runID: request.runID, requireNew: true)
             let now = Date()
-            let manifest = try FlowRunManifest(
-                runID: request.runID,
-                status: .created,
-                actor: request.actor,
-                intent: request.intent,
-                createdAt: now,
-                updatedAt: now
-            )
-            try await ledgerCoordinator.create(
-                FlowRunLedger(
-                    runID: request.runID,
-                    runManifest: manifest,
-                    plan: FlowRunPlan(
-                        runID: request.runID,
-                        intent: request.intent,
-                        toolchainProfile: request.toolchainProfile,
-                        stages: request.stages,
-                        stageInputs: request.stageInputs
-                    ),
-                    stages: []
-                )
-            )
+            let manifest = try FlowRunManifest(runID: request.runID, status: .created,
+                actor: request.actor, intent: request.intent, createdAt: now, updatedAt: now)
+            try await ledgerCoordinator.create(FlowRunLedger(runID: request.runID,
+                runManifest: manifest, plan: FlowRunPlan(runID: request.runID, intent: request.intent,
+                    toolchainProfile: request.toolchainProfile, stages: request.stages,
+                    stageInputs: request.stageInputs), stages: []))
         }
         var planBinding: FlowArtifactBinding
         var preparedRunArtifacts: [FlowArtifactBinding] = []
         var transitionedToRunning = false
         do {
-            if let artifactPreparer {
+            if let expectedLedger {
+                let retainedPlan = try await retainedRunPlanReference(for: request, ledger: expectedLedger)
+                let runPlan = FlowRunPlan(runID: request.runID, intent: request.intent,
+                    toolchainProfile: request.toolchainProfile, stages: request.stages,
+                    stageInputs: request.stageInputs)
+                do {
+                    _ = try await ledgerCoordinator.admitResume(expectedLedger,
+                        plan: runPlan, expectedPlan: retainedPlan)
+                } catch FlowRunLedgerPersistenceError.protectedProjectionMutation(let runID, let field)
+                    where field == "plan" {
+                    throw FlowExecutionError.existingRunPlanMismatch(runID)
+                }
+                transitionedToRunning = true
+                // A retained stop is terminalized without starting preparation.
+                if try await progressStore.loadCancellationRequest(runID: request.runID) == nil {
+                    try await infrastructure.prepareRun(runID: request.runID, requireNew: false)
+                }
+            }
+            if let artifactPreparer,
+               try await progressStore.loadCancellationRequest(runID: request.runID) == nil {
                 let preparedArtifacts = try await artifactPreparer.prepareArtifacts(
                     runID: request.runID,
                     workspaceID: request.workspaceID
@@ -114,12 +132,13 @@ public struct DefaultFlowOrchestrator: Sendable {
                 stageInputs: request.stageInputs
             )
             do {
-                _ = try await ledgerCoordinator.transition(
-                    runID: request.runID,
-                    to: .running,
-                    binding: runPlan,
-                    registering: preparedRunArtifacts + [planBinding]
-                )
+                if createdRun {
+                    _ = try await ledgerCoordinator.transition(runID: request.runID, to: .running,
+                        binding: runPlan, registering: preparedRunArtifacts + [planBinding])
+                } else {
+                    _ = try await ledgerCoordinator.register(runID: request.runID,
+                        artifacts: preparedRunArtifacts + [planBinding])
+                }
             } catch FlowRunLedgerPersistenceError.protectedProjectionMutation(
                 let runID,
                 let field
@@ -630,6 +649,7 @@ public struct DefaultFlowOrchestrator: Sendable {
             var attemptResult: FlowStageResult
             var cancelled = false
             do {
+                try await context.checkCancellation()
                 attemptResult = try await executor.execute(
                     stage: stage,
                     context: context.withStageExecutionAttemptID(.generated())
@@ -647,6 +667,12 @@ public struct DefaultFlowOrchestrator: Sendable {
                     code: "STAGE_EXECUTOR_FAILED",
                     message: diagnosticMessage(for: error)
                 )
+            }
+
+            if !cancelled, let cancellation = try await context.loadCancellationRequest() {
+                cancelled = true
+                attemptResult = blockedStageResult(stageID: stage.stageID,
+                    diagnostics: cancellationDiagnostics(cancellation), gateID: "cancellation")
             }
 
             attemptResult.gates.insert(contentsOf: preExecutionGates, at: 0)
@@ -811,11 +837,15 @@ public struct DefaultFlowOrchestrator: Sendable {
             return .none
         }
 
+        if let diagnostic = approvalScopeDiagnostic(record, runID: request.runID, stageID: stage.stageID) {
+            return .blocked(approvalBindingBlockedStageResult(stageID: stage.stageID, diagnostic: diagnostic))
+        }
+
         switch record.verdict {
         case .rejected:
             return .rejected(rejectedStageResult(stageID: stage.stageID, record: record))
         case .approved, .waived:
-            guard let reviewedResult = try await loadPersistedStageResult(
+            guard var reviewedResult = try await loadPersistedStageResult(
                 stageID: stage.stageID,
                 runID: request.runID
             ) else {
@@ -847,7 +877,13 @@ public struct DefaultFlowOrchestrator: Sendable {
                 ) {
                     return .blocked(approvalBindingBlockedStageResult(stageID: stage.stageID, diagnostic: diagnostic))
                 }
-                return .approved(reviewedResult)
+                let original = try JSONDecoder().decode(FlowStageResult.self, from: approvalInputContent)
+                guard approvedStageResult(from: original, record: record) == reviewedResult else {
+                    let diagnostic = FlowDiagnostic(severity: .error, code: "APPROVAL_BINDING_MISMATCH",
+                        message: "Applied approval result differs from its exact reviewed projection.")
+                    return .blocked(approvalBindingBlockedStageResult(stageID: stage.stageID, diagnostic: diagnostic))
+                }
+                reviewedResult = original
             }
             if let diagnostic = approvalBindingDiagnostic(
                 record: record,
@@ -931,6 +967,14 @@ public struct DefaultFlowOrchestrator: Sendable {
                 message: "Approval for \(record.stageID) could not verify the reviewed stage result: \(error.localizedDescription)"
             )
         }
+    }
+
+    private func approvalScopeDiagnostic(_ record: FlowApprovalRecord, runID: String, stageID: String) -> FlowDiagnostic? {
+        guard record.runID == runID, record.stageID == stageID else {
+            return FlowDiagnostic(severity: .error, code: "APPROVAL_BINDING_MISMATCH",
+                message: "Approval does not identify the exact requested run and stage.")
+        }
+        return nil
     }
 
     private func isApprovalApplied(to result: FlowStageResult) -> Bool {
@@ -1127,6 +1171,9 @@ public struct DefaultFlowOrchestrator: Sendable {
             updated.diagnostics.append(diagnostic)
             updated.status = .blocked
             return updated
+        }
+        if let diagnostic = approvalScopeDiagnostic(record, runID: request.runID, stageID: result.stageID) {
+            return approvalBindingBlockedStageResult(stageID: result.stageID, diagnostic: diagnostic)
         }
         switch record.verdict {
         case .approved, .waived:
@@ -1767,9 +1814,12 @@ public struct DefaultFlowOrchestrator: Sendable {
     }
 
     private func retainedRunPlanReference(
-        for request: FlowOperationRequest
+        for request: FlowOperationRequest,
+        ledger expectedLedger: FlowRunLedger? = nil
     ) async throws -> FlowArtifactBinding {
-        let ledger = try await ledgerCoordinator.load(runID: request.runID)
+        let ledger: FlowRunLedger
+        if let expectedLedger { ledger = expectedLedger }
+        else { ledger = try await ledgerCoordinator.load(runID: request.runID) }
         let candidates = ledger.artifacts.filter {
             $0.logicalID == "run-plan"
                 && $0.role == .input

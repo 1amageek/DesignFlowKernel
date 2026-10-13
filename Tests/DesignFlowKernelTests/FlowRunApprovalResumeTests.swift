@@ -756,8 +756,16 @@ private func binding(
             reviewer: "reviewer-1"
         )
     )
-    try Data(#"{"stageID":"001-drc","status":"blocked","diagnostics":[{"severity":"warning","code":"TAMPERED","message":"tampered"}],"gates":[],"artifacts":[],"attempts":[]}"#.utf8)
-        .write(to: root.appending(path: ".xcircuite/runs/run-1/stages/001-drc/result.json"), options: .atomic)
+    let store = await TestFlowInfrastructure.bound(to: root)
+    let ledger = try await store.loadRunLedger(runID: "run-1")
+    var changedResult = try #require(ledger.stages.first)
+    changedResult.diagnostics.append(FlowDiagnostic(severity: .warning, code: "TAMPERED", message: "Changed result."))
+    let previousBinding = try #require(ledger.artifacts.first { $0.logicalID == "001-drc-result" })
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    _ = try await store.persistArtifact(content: encoder.encode(changedResult), logicalID: previousBinding.logicalID,
+        relativePath: previousBinding.requireLocalRelativePath(), descriptor: previousBinding.descriptor,
+        runID: "run-1", producer: previousBinding.producer, mode: .replaceable)
 
     let qualification = try await TestToolQualificationFixtures.qualificationRecord(
         for: drcDescriptor(),

@@ -1,5 +1,62 @@
 # DesignFlowKernel design
 
+## Stage III Lifecycle Contract
+
+Parent: [LSI system design](../DESIGN.md). This package owns lifecycle policy;
+Xcircuite owns durable storage and CLI composition. The supported target remains
+macOS 14+ native SwiftPM. No new facade, executable, or persisted schema is added.
+
+```text
+Exact attested snapshot and plan
+  -> kernel running proposal
+  -> atomic storage admission
+       -> winner: cancellation checkpoint -> preparation -> progress -> stages
+       -> loser: typed refusal, without finalizing or modifying the winner
+```
+
+`FlowRunLedgerPersisting.admitRunResume(_:expectedRevision:expectedStatus:expectedPlan:)`
+is a required atomic operation, without a read/save default. The kernel permits
+only failed/blocked snapshots and prepares the running proposal. Storage compares
+the current revision, status, exact canonical plan binding and decoded plan with
+the proposal under its cross-process transaction boundary. It verifies retained
+evidence and commits the running ledger before returning it. Only lifecycle fields
+change; plan, stage history, approvals and artifact identities remain intact.
+The pure `FlowRunLedgerCoordinator.validateResumeAdmission` owns shared lifecycle
+projection validation inside that storage boundary; it performs no I/O or mutation.
+The expected revision belongs to the snapshot actually validated by the resumer.
+Admission precedes preparation, plan persistence, progress and executor dispatch.
+Concurrent losers receive typed revision/status/plan/integrity failures and never
+terminalize the winning execution. Cancellation that changes the snapshot causes
+refusal; an already retained cancellation is observed before preparation.
+
+Execution ownership lasts from admission through terminal publication. Subsequent
+failed/blocked retries obtain a new admission for the same plan. Running,
+succeeded, cancelled and partial runs cannot be admitted; crash takeover is not
+introduced. The coordinator actor orders kernel calls, while storage atomicity
+protects separate coordinators/processes. No callback or executor runs under the
+storage critical section. Revision overflow fails before publication.
+
+Every retry attempt checks cancellation before execution and after the executor
+returns, including the final successful attempt. A retained stop suppresses retry
+and downstream execution and produces a cancelled terminal run. Long operations
+retain the executor's cooperative checkpoint responsibility.
+
+Approval reuse validates exact plan/result identity and domain validation on both
+the first application and later reuse. Host executor composition must forward
+`FlowStageApprovalValidating`; raw completion and actor labels establish neither
+independent tool qualification nor genuine human release authorization.
+
+Progress terminal status is derived from the latest run lifecycle epoch: a later
+runStarted supersedes an earlier runFinished for the same resumed run.
+
+Verification owner: [lifecycle regression tests](Tests/DesignFlowKernelTests/FlowLifecycleBoundaryTests.swift)
+exercise cancellation, domain approval revalidation, progress epochs and competing
+resume dispatch. Existing approval/rejection/waiver, retry and ledger suites remain
+regression evidence. Host owns separate-store/process admission, actual
+`xcircuite-flow` execution and physical-review consumer proof after exact adoption.
+ToolQualification remains the independent trust authority; its public contract
+is consumed through the pinned dependency, without duplicating qualification policy.
+
 ## Responsibility boundary
 
 DesignFlowKernel coordinates a semiconductor design flow. It does not
@@ -104,7 +161,10 @@ resolution, and immutable retained-ledger comparisons.
 
 [QualificationOriginalRetentionTests](Tests/DesignFlowKernelTests/QualificationOriginalRetentionTests.swift)
 verifies the model-free corpus fixture's exact original output, completed phase
-and metric binding through record issuance and validation. Explicit corpus-required trust evaluation
+and metric binding through record issuance and validation. Its independent
+primary-only test policy retains the criterion, metric definition, source meaning
+and exact executable digest; a passing pre-tamper assessment precedes refusal tests.
+Explicit corpus-required trust evaluation
 refuses missing or same-size altered originals. The fixture has no oracle case or
 process qualification and establishes no model coverage. The canonical execution
 schema remains owned by [ToolQualification](../ToolQualification/DESIGN.md).

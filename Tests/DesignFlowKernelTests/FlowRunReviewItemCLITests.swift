@@ -56,7 +56,7 @@ extension FlowRunLedgerSummaryTests {
     #expect(planningCorrectnessItem.status == .needsRepair)
     #expect(planningCorrectnessItem.severity == .warning)
     #expect(planningCorrectnessItem.diagnosticCodes == ["missing-goal-atoms"])
-    #expect(planningCorrectnessItem.artifactPaths == [planVerificationPath])
+    #expect(planningCorrectnessItem.artifactPaths == [reference.availabilityDescription])
     #expect(planningCorrectnessItem.nextActionID == "repair-planning-problem-goals")
 }
 
@@ -90,7 +90,9 @@ extension FlowRunLedgerSummaryTests {
     #expect(item.severity == .error)
     #expect(item.reason == "Candidate action action-1 has no valid source objective.")
     #expect(item.diagnosticCodes == ["orphan-candidate-action"])
-    #expect(item.artifactPaths == [auditPath])
+    let retained = try await TestFlowInfrastructure.bound(to: root).loadRunLedger(runID: "run-1")
+    let auditBinding = try #require(retained.artifacts.first { $0.logicalID == "planning-problem-translation-audit" })
+    #expect(item.artifactPaths == [auditBinding.availabilityDescription])
     #expect(item.nextActionID == "attach-action-source-objective")
 }
 

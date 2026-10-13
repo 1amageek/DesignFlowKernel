@@ -549,14 +549,15 @@ extension FlowRunLedgerSummaryTests {
     let stageSummaryRequirement = try #require(result.packet.requiredArtifacts.first {
         $0.role == "stage-summary"
     })
+    let summaryLocation = try #require(bundle.artifacts.first { $0.binding.logicalID == "drc-summary" }).binding.availabilityDescription
     #expect(result.packet.readiness == .blocked)
     #expect(stageSummaryRequirement.status == .invalid)
-    #expect(stageSummaryRequirement.artifactPaths == [summaryPath])
+    #expect(stageSummaryRequirement.artifactPaths == [summaryLocation])
     #expect(stageSummaryRequirement.diagnosticCodes.contains("decision-packet-required-artifact-unverified"))
     #expect(result.packet.completionIssues.contains {
         $0.code == "required-artifact-invalid"
             && $0.artifactRole == "stage-summary"
-            && $0.artifactPaths == [summaryPath]
+            && $0.artifactPaths == [summaryLocation]
     })
 }
 

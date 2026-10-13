@@ -134,9 +134,13 @@ public struct DefaultFlowRunProgressSubscriber: FlowRunProgressSubscribing {
     }
 
     private func terminalStatus(from events: [FlowRunProgressEvent]) -> FlowRunStatus? {
-        events.reversed().first { event in
-            event.kind == .runFinished && event.runStatus.map(isTerminalStatus) == true
-        }?.runStatus
+        for event in events.reversed() {
+            if event.kind == .runStarted { return nil }
+            if event.kind == .runFinished, let status = event.runStatus, isTerminalStatus(status) {
+                return status
+            }
+        }
+        return nil
     }
 
     private func isTerminalStatus(_ status: FlowRunStatus) -> Bool {

@@ -65,7 +65,8 @@ public struct DefaultFlowRunResumer: FlowRunResuming {
             toolRegistry: toolRegistry,
             healthResults: healthResults,
             executors: executors,
-            artifactPreparer: artifactPreparer
+            artifactPreparer: artifactPreparer,
+            resumeLedger: ledger
         )
         let summary = try await inspector.inspectRun(
             runID: request.runID,

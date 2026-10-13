@@ -837,6 +837,14 @@ private actor CoordinatedCASLedgerStore: FlowRunLedgerPersisting {
         self.ledger = ledger
     }
 
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        try FlowRunLedgerCoordinator.validateResumeAdmission(proposal, current: ledger,
+            expectedRevision: expectedRevision, expectedStatus: expectedStatus, expectedPlan: expectedPlan)
+        ledger = proposal
+        return proposal
+    }
+
     func loadRunLedger(runID: String) async throws -> FlowRunLedger {
         let snapshot = ledger
         loadCount += 1
@@ -872,6 +880,17 @@ private actor CoordinatedCASLedgerStore: FlowRunLedgerPersisting {
 private actor AtomicCreationLedgerStore: FlowRunLedgerPersisting {
     private(set) var storedLedger: FlowRunLedger?
 
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        guard let ledger = storedLedger else {
+            throw FlowRunLedgerPersistenceError.resumeTargetNotFound(runID: proposal.runID)
+        }
+        try FlowRunLedgerCoordinator.validateResumeAdmission(proposal, current: ledger,
+            expectedRevision: expectedRevision, expectedStatus: expectedStatus, expectedPlan: expectedPlan)
+        storedLedger = proposal
+        return proposal
+    }
+
     func loadRunLedger(runID: String) async throws -> FlowRunLedger {
         guard let storedLedger, storedLedger.runID == runID else {
             throw FlowRunLedgerPersistenceError.resumeTargetNotFound(runID: runID)
@@ -899,6 +918,11 @@ private actor AtomicCreationLedgerStore: FlowRunLedgerPersisting {
 private struct FailingLedgerStore: FlowRunLedgerPersisting {
     let error: FlowRunLedgerPersistenceError
 
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        throw error
+    }
+
     func loadRunLedger(runID: String) async throws -> FlowRunLedger {
         throw error
     }
@@ -918,6 +942,14 @@ private actor InMemoryLedgerStore: FlowRunLedgerPersisting {
 
     init(ledger: FlowRunLedger) {
         self.ledger = ledger
+    }
+
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        try FlowRunLedgerCoordinator.validateResumeAdmission(proposal, current: ledger,
+            expectedRevision: expectedRevision, expectedStatus: expectedStatus, expectedPlan: expectedPlan)
+        ledger = proposal
+        return proposal
     }
 
     func loadRunLedger(runID: String) async throws -> FlowRunLedger {

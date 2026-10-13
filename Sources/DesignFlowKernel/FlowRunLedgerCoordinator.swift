@@ -199,6 +199,78 @@ public actor FlowRunLedgerCoordinator {
         }
     }
 
+    /// Acquires execution ownership for the exact snapshot validated by resume.
+    /// Storage atomicity protects separate coordinators and processes; actor
+    /// isolation alone cannot protect a load/save pair across suspension.
+    public func admitResume(
+        _ expected: FlowRunLedger,
+        plan: FlowRunPlan,
+        expectedPlan: FlowArtifactBinding,
+        at timestamp: Date = Date()
+    ) async throws -> FlowRunLedger {
+        let status = expected.runManifest.status
+        guard status == .failed || status == .blocked else {
+            throw FlowRunLedgerPersistenceError.invalidTransition(
+                runID: expected.runID, from: status.rawValue, to: FlowRunStatus.running.rawValue
+            )
+        }
+        guard expected.plan == plan, plan.runID == expected.runID,
+              expected.artifacts.filter({ $0.logicalID == "run-plan" }) == [expectedPlan],
+              expectedPlan.role == .input, expectedPlan.kind == .other, expectedPlan.format == .json else {
+            throw FlowRunLedgerPersistenceError.protectedProjectionMutation(runID: expected.runID, field: "plan")
+        }
+        let (revision, overflow) = expected.runManifest.revision.addingReportingOverflow(1)
+        guard !overflow else {
+            throw FlowRunLedgerPersistenceError.storageFailed("Run revision exhausted.")
+        }
+        var proposal = expected
+        Self.applyTransition(.running, to: &proposal.runManifest, at: timestamp)
+        proposal.runManifest.revision = revision
+        proposal.runManifest.updatedAt = max(timestamp, expected.runManifest.updatedAt)
+        return try await persistence.admitRunResume(proposal,
+            expectedRevision: expected.runManifest.revision, expectedStatus: status, expectedPlan: expectedPlan)
+    }
+
+    /// Checks the kernel-owned admission projection inside the storage owner's
+    /// atomic boundary. Storage must additionally attest retained artifact bytes.
+    public nonisolated static func validateResumeAdmission(
+        _ proposal: FlowRunLedger,
+        current: FlowRunLedger,
+        expectedRevision: Int,
+        expectedStatus: FlowRunStatus,
+        expectedPlan: FlowArtifactBinding
+    ) throws {
+        guard current.runID == proposal.runID else {
+            throw FlowRunLedgerPersistenceError.runIdentifierMismatch(requested: proposal.runID, stored: current.runID)
+        }
+        guard current.runManifest.revision == expectedRevision else {
+            throw FlowRunLedgerPersistenceError.concurrentUpdate(runID: current.runID,
+                expectedRevision: expectedRevision, actualRevision: current.runManifest.revision)
+        }
+        guard current.runManifest.status == expectedStatus,
+              expectedStatus == .failed || expectedStatus == .blocked else {
+            throw FlowRunLedgerPersistenceError.invalidTransition(runID: current.runID,
+                from: current.runManifest.status.rawValue, to: FlowRunStatus.running.rawValue)
+        }
+        guard current.plan != nil, current.plan == proposal.plan,
+              current.artifacts.filter({ $0.logicalID == "run-plan" }) == [expectedPlan],
+              expectedPlan.role == .input, expectedPlan.kind == .other, expectedPlan.format == .json else {
+            throw FlowRunLedgerPersistenceError.protectedProjectionMutation(runID: current.runID, field: "plan")
+        }
+        let (nextRevision, overflow) = expectedRevision.addingReportingOverflow(1)
+        guard !overflow else {
+            throw FlowRunLedgerPersistenceError.storageFailed("Run revision exhausted.")
+        }
+        var expected = current
+        expected.runManifest.status = .running
+        expected.runManifest.revision = nextRevision
+        expected.runManifest.finishedAt = nil
+        expected.runManifest.updatedAt = proposal.runManifest.updatedAt
+        guard expected == proposal, proposal.runManifest.updatedAt >= current.runManifest.updatedAt else {
+            throw FlowRunLedgerPersistenceError.protectedProjectionMutation(runID: current.runID, field: "resume")
+        }
+    }
+
     /// Commits the terminal run projection with its evidence in one ledger save.
     ///
     /// All referenced artifacts must already be durably persisted and verified

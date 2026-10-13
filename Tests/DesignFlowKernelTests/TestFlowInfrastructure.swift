@@ -118,6 +118,10 @@ actor TestFlowInfrastructure: FlowRunInfrastructure, FlowRunLedgerPersisting, Fl
     }
 
     func saveRunLedger(_ proposed: FlowRunLedger) async throws -> FlowRunLedger {
+        try storeLedger(proposed)
+    }
+
+    private func storeLedger(_ proposed: FlowRunLedger) throws -> FlowRunLedger {
         let key = runKey(runID: proposed.runID, projectRoot: projectRoot)
         if let current = ledgers[key], current != proposed {
             let expected = current.runManifest.revision + 1
@@ -148,6 +152,23 @@ actor TestFlowInfrastructure: FlowRunInfrastructure, FlowRunLedgerPersisting, Fl
         cancellations[key] = proposed.cancellationRequest
         try persistProjections(for: proposed)
         return proposed
+    }
+
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        let key = runKey(runID: proposal.runID, projectRoot: projectRoot)
+        guard let current = ledgers[key] else {
+            throw FlowRunLedgerPersistenceError.resumeTargetNotFound(runID: proposal.runID)
+        }
+        try FlowRunLedgerCoordinator.validateResumeAdmission(proposal, current: current,
+            expectedRevision: expectedRevision, expectedStatus: expectedStatus, expectedPlan: expectedPlan)
+        let planData = try Data(contentsOf: artifactURL(relativePath: expectedPlan.requireLocalRelativePath()))
+        guard try SHA256ContentDigester().digest(data: planData) == expectedPlan.reference.digest,
+              UInt64(planData.count) == expectedPlan.reference.byteCount,
+              try JSONDecoder().decode(FlowRunPlan.self, from: planData) == current.plan else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: expectedPlan.availabilityDescription, reason: "plan mismatch")
+        }
+        return try storeLedger(proposal)
     }
 
     func createRunLedger(_ proposed: FlowRunLedger) async throws -> FlowRunLedger {
@@ -440,14 +461,26 @@ actor TestFlowInfrastructure: FlowRunInfrastructure, FlowRunLedgerPersisting, Fl
 
     func verifyArtifact(_ binding: FlowArtifactBinding) async -> ArtifactIntegrity {
         do {
-            _ = try await loadArtifactContent(for: binding)
-            return ArtifactIntegrity()
-        } catch let error as FlowRunLedgerPersistenceError {
-            return ArtifactIntegrity(issues: [.unreadableFile(String(describing: error))])
+            guard case .local(_, let rootID, let relativePath) = binding.availability,
+                  rootID == (try artifactRootID()) else {
+                return ArtifactIntegrity(issues: [.invalidLocation("Test storage requires its local root.")])
+            }
+            let url = try artifactURL(relativePath: relativePath)
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+                return ArtifactIntegrity(issues: [.missingFile(binding.availabilityDescription)])
+            }
+            let data = try Data(contentsOf: url)
+            var issues: [ArtifactIntegrityIssue] = []
+            if UInt64(data.count) != binding.reference.byteCount {
+                issues.append(.byteCountMismatch(expected: binding.reference.byteCount, actual: UInt64(data.count)))
+            }
+            let digest = try SHA256ContentDigester().digest(data: data)
+            if digest != binding.reference.digest {
+                issues.append(.digestMismatch(expected: binding.reference.digest, actual: digest))
+            }
+            return ArtifactIntegrity(issues: issues)
         } catch {
-            return ArtifactIntegrity(issues: [
-                .unreadableFile(error.localizedDescription),
-            ])
+            return ArtifactIntegrity(issues: [.unreadableFile(error.localizedDescription)])
         }
     }
 

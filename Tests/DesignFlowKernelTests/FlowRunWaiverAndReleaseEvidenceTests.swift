@@ -85,6 +85,20 @@ private actor WaiverLedgerStore: FlowRunApprovalArtifactPersisting, FlowRunLedge
         ledger
     }
 
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        try FlowRunLedgerCoordinator.validateResumeAdmission(proposal, current: ledger,
+            expectedRevision: expectedRevision, expectedStatus: expectedStatus, expectedPlan: expectedPlan)
+        guard let content = contentByAvailability[expectedPlan.availability],
+              try SHA256ContentDigester().digest(data: content) == expectedPlan.reference.digest,
+              UInt64(content.count) == expectedPlan.reference.byteCount,
+              try JSONDecoder().decode(FlowRunPlan.self, from: content) == ledger.plan else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: expectedPlan.availabilityDescription, reason: "plan mismatch")
+        }
+        ledger = proposal
+        return proposal
+    }
+
     func saveRunLedger(_ ledger: FlowRunLedger) async throws -> FlowRunLedger {
         self.ledger = ledger
         return ledger

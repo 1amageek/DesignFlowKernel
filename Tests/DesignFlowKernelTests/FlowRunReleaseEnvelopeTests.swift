@@ -99,10 +99,10 @@ extension FlowRunLedgerSummaryTests {
     let contractPath = ".xcircuite/runs/run-1/qualification/contract-audit.json"
     let releaseQualificationPath = ".xcircuite/runs/run-1/stages/release.qualification/raw/result.json"
     let retentionIndexPath = ".xcircuite/runs/run-1/qualification/retention-index.json"
-    let dashboardSourcePath = "retention/dashboard.json"
-    let historySourcePath = "retention/history.jsonl"
+    let dashboardSourcePath = ".xcircuite/retention/dashboard.json"
+    let historySourcePath = ".xcircuite/retention/history.jsonl"
     let collectedAt = ISO8601DateFormatter().string(from: Date())
-    try FileManager.default.createDirectory(at: root.appending(path: "retention"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: root.appending(path: ".xcircuite/retention"), withIntermediateDirectories: true)
     try Data(#"{"schemaVersion":1,"runID":"run-1","status":"passed","history":{"status":"passed"},"retainedSignoffSuite":{"status":"passed"}}"#.utf8).write(
         to: root.appending(path: dashboardSourcePath),
         options: .atomic
@@ -545,8 +545,9 @@ extension FlowRunLedgerSummaryTests {
         ],
         artifactPayloads: [summaryPath: Data(#"{"artifactID":"drc-summary"}"#.utf8)]
     )
-    let dashboardURL = root.appending(path: "signoff-dashboard.json")
-    let contractURL = root.appending(path: "contract-report.json")
+    try FileManager.default.createDirectory(at: root.appending(path: ".xcircuite"), withIntermediateDirectories: true)
+    let dashboardURL = root.appending(path: ".xcircuite/signoff-dashboard.json")
+    let contractURL = root.appending(path: ".xcircuite/contract-report.json")
     try Data("""
     {
       "schemaVersion": 1,
@@ -670,8 +671,9 @@ extension FlowRunLedgerSummaryTests {
         ],
         artifactPayloads: [summaryPath: Data(#"{"artifactID":"drc-summary"}"#.utf8)]
     )
-    let dashboardURL = root.appending(path: "signoff-dashboard.json")
-    let contractURL = root.appending(path: "contract-report.json")
+    try FileManager.default.createDirectory(at: root.appending(path: ".xcircuite"), withIntermediateDirectories: true)
+    let dashboardURL = root.appending(path: ".xcircuite/signoff-dashboard.json")
+    let contractURL = root.appending(path: ".xcircuite/contract-report.json")
     try Data("""
     {
       "schemaVersion": 1,
@@ -730,8 +732,9 @@ extension FlowRunLedgerSummaryTests {
         ],
         artifactPayloads: [summaryPath: Data(#"{"artifactID":"drc-summary"}"#.utf8)]
     )
-    let dashboardURL = root.appending(path: "signoff-dashboard.json")
-    let contractURL = root.appending(path: "contract-report.json")
+    try FileManager.default.createDirectory(at: root.appending(path: ".xcircuite"), withIntermediateDirectories: true)
+    let dashboardURL = root.appending(path: ".xcircuite/signoff-dashboard.json")
+    let contractURL = root.appending(path: ".xcircuite/contract-report.json")
     try Data("""
     {
       "schemaVersion": 1,
@@ -837,8 +840,9 @@ extension FlowRunLedgerSummaryTests {
         ],
         artifactPayloads: [summaryPath: Data(#"{"artifactID":"drc-summary"}"#.utf8)]
     )
-    let dashboardURL = root.appending(path: "signoff-dashboard.json")
-    let contractURL = root.appending(path: "contract-report.json")
+    try FileManager.default.createDirectory(at: root.appending(path: ".xcircuite"), withIntermediateDirectories: true)
+    let dashboardURL = root.appending(path: ".xcircuite/signoff-dashboard.json")
+    let contractURL = root.appending(path: ".xcircuite/contract-report.json")
     try Data("""
     {
       "schemaVersion": 1,

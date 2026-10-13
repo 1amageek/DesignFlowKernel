@@ -8,7 +8,7 @@ let circuiteFoundationDependency: Package.Dependency = .package(
 
 let toolQualificationDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/ToolQualification.git",
-    revision: "7a69d2ba4e3c4c2262478312f9217de4293a7ab7"
+        revision: "9b0eec37ffd94ec34d705c37bdbf8354d960b971"
 )
 
 let package = Package(

@@ -772,8 +772,12 @@ extension FlowRunLedgerSummaryTests {
     defer { removeTemporaryRoot(root) }
     try await createBlockedApprovalRun(root: root, runID: "run-1")
 
-    try Data(#"{"stageID":"001-drc","status":"blocked","diagnostics":[{"severity":"warning","code":"TAMPERED","message":"tampered"}],"gates":[],"artifacts":[],"attempts":[]}"#.utf8)
-        .write(to: root.appending(path: ".xcircuite/runs/run-1/stages/001-drc/result.json"), options: .atomic)
+    let store = await TestFlowInfrastructure.bound(to: root)
+    var changed = try #require(try await store.loadRunLedger(runID: "run-1").stages.first)
+    changed.diagnostics.append(FlowDiagnostic(severity: .warning, code: "TAMPERED", message: "Changed result."))
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(changed).write(to: root.appending(path: ".xcircuite/runs/run-1/stages/001-drc/result.json"), options: .atomic)
 
     let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
         runID: "run-1",

@@ -19,6 +19,13 @@ struct QualificationOriginalRetentionTests {
         #expect(execution.producer.version == corpus.scope.toolVersion)
         #expect(execution.phaseIDs == ["fixture"])
         #expect(execution.metricPhaseIDs == ["pass": ["fixture"]])
+        let definitionReference = try #require(execution.metricDefinitionArtifacts["pass"])
+        let definition = try ToolQualificationMetricDefinition.decodeCanonical(
+            from: await reader.verifiedData(for: definitionReference))
+        #expect(definition.metricID == "pass")
+        #expect(definition.unitID == "dimensionless")
+        #expect(definition.extractionID == "fixture-completion")
+        #expect(!(try await reader.verifiedData(for: definition.domainArtifact)).isEmpty)
         #expect(execution.modelReceiptArtifacts.isEmpty)
         #expect(record.descriptor.trustProfile.processQualification == nil)
         _ = try await ToolQualificationRecordValidator().validatedRecord(record,
@@ -30,6 +37,15 @@ struct QualificationOriginalRetentionTests {
         let root = try FlowRunLedgerSummaryTests().makeTemporaryRoot("qualification-original-refusal")
         defer { FlowRunLedgerSummaryTests().removeTemporaryRoot(root) }
         let record = try await TestToolQualificationFixtures.qualificationRecord(for: FlowRunLedgerSummaryTests().drcDescriptor(), projectRoot: root)
+        let reader = await TestFlowInfrastructure.bound(to: root)
+        let corpusReference = try #require(record.health.evidence.first { $0.kind == .corpus }?.artifact)
+        let corpus = try ToolCorpusQualificationResult.decodeCanonical(from: await reader.verifiedData(for: corpusReference))
+        let requirement = ToolTrustRequirement(kind: .drc, operationID: "run-drc",
+            minimumLevel: .smokeChecked, requiredQualifiedEvidenceKinds: [.corpus],
+            assessmentPolicyArtifact: corpus.scope.assessmentPolicyArtifact)
+        let initial = await ToolTrustEvaluator().evaluate(descriptor: record.descriptor,
+            requirement: requirement, health: record.health, artifactReader: reader, evaluatedAt: record.issuedAt)
+        #expect(initial.status == .eligible)
         let url = root.appending(path: ".xcircuite/qualification/test-fixtures/native-drc-primary-original.json")
         if failure == "missing" {
             try FileManager.default.removeItem(at: url)
@@ -38,13 +54,10 @@ struct QualificationOriginalRetentionTests {
             bytes[0] ^= 1
             try bytes.write(to: url, options: .atomic)
         }
-        let reader = await TestFlowInfrastructure.bound(to: root)
-        let requirement = ToolTrustRequirement(kind: .drc, operationID: "run-drc",
-            minimumLevel: .smokeChecked, requiredQualifiedEvidenceKinds: [.corpus])
         let decision = await ToolTrustEvaluator().evaluate(descriptor: record.descriptor,
             requirement: requirement, health: record.health, artifactReader: reader,
             evaluatedAt: record.issuedAt)
         #expect(decision.status == .rejected)
-        #expect(decision.diagnostics.contains { $0.code == "QUALIFICATION_BOUND_ARTIFACT_INTEGRITY_FAILED" })
+        #expect(decision.diagnostics.contains { $0.code == "QUALIFICATION_EVIDENCE_ASSESSMENT_FAILED" })
     }
 }

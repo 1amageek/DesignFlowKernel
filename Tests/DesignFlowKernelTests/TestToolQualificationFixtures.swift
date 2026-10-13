@@ -40,7 +40,7 @@ enum TestToolQualificationFixtures {
             try fixture.data.write(to: url, options: .atomic)
             await infrastructure.registerArtifactBinding(fixture.binding)
         }
-        for name in ["input", "output", "health-output", "tool-executable", "primary-original"] {
+        for name in ["input", "output", "health-output", "tool-executable", "metric-domain", "metric-definition", "metric-requirement", "metric-criterion", "metric-policy", "primary-original"] {
             let binding = try supportingArtifact(
                 toolID: descriptor.toolID,
                 name: name,
@@ -128,13 +128,11 @@ enum TestToolQualificationFixtures {
             resultID: evidenceID,
             qualificationID: "\(toolID)-qualification",
             toolID: toolID,
-            scope: qualificationScope(toolID: toolID),
+            scope: try qualificationScope(toolID: toolID),
             issuer: issuer,
-            inputArtifacts: [try supportingArtifact(
-                toolID: toolID,
-                name: "input",
-                producer: issuer
-            ).reference],
+            inputArtifacts: try ["input", "metric-domain", "metric-definition", "metric-requirement", "metric-criterion", "metric-policy"].map {
+                try supportingArtifact(toolID: toolID, name: $0, producer: issuer).reference
+            },
             outputArtifacts: [try supportingArtifact(
                 toolID: toolID,
                 name: "output",
@@ -147,7 +145,8 @@ enum TestToolQualificationFixtures {
                 comparisons: [ToolQualificationMetricComparison(
                     metricID: "pass",
                     observed: 1,
-                    expected: 1
+                    expected: 1,
+                    criterionArtifact: try supportingArtifact(toolID: toolID, name: "metric-criterion", producer: issuer).reference
                 )]
             )],
             checkedAt: checkedAt
@@ -169,7 +168,7 @@ enum TestToolQualificationFixtures {
             resultID: "\(toolID)-health-check",
             qualificationID: "\(toolID)-qualification",
             toolID: toolID,
-            scope: qualificationScope(toolID: toolID),
+            scope: try qualificationScope(toolID: toolID),
             issuer: issuer,
             inputArtifacts: [try supportingArtifact(
                 toolID: toolID,
@@ -264,6 +263,26 @@ enum TestToolQualificationFixtures {
     }
 
     private static func supportingData(toolID: String, name: String, producer: ProducerIdentity) throws -> Data {
+        if name == "metric-definition" {
+            return try ToolQualificationMetricDefinition(metricID: "pass", unitID: "dimensionless",
+                extractionID: "fixture-completion", domainArtifact: supportingArtifact(
+                    toolID: toolID, name: "metric-domain", producer: producer).reference).canonicalData()
+        }
+        if name == "metric-criterion" {
+            return try ToolQualificationMetricCriterion(purpose: .circuitRequirement,
+                metricDefinitionArtifact: supportingArtifact(toolID: toolID, name: "metric-definition", producer: producer).reference,
+                requirementArtifact: supportingArtifact(toolID: toolID, name: "metric-requirement", producer: producer).reference,
+                referenceValue: 1, comparisonRule: .absolute(maximumError: 0)).canonicalData()
+        }
+        if name == "metric-policy" {
+            return try ToolQualificationAssessmentPolicy(policyID: "independent-fixture-policy",
+                requirements: [ToolQualificationMetricRequirement(caseID: "fixture-case", metricID: "pass",
+                    inputArtifacts: [supportingArtifact(toolID: toolID, name: "input", producer: producer).reference],
+                    phaseIDs: ["fixture"],
+                    metricDefinitionArtifact: supportingArtifact(toolID: toolID, name: "metric-definition", producer: producer).reference,
+                    applicability: .primaryOnly,
+                    primaryCriterionArtifact: supportingArtifact(toolID: toolID, name: "metric-criterion", producer: producer).reference)]).canonicalData()
+        }
         guard name == "primary-original" else { return Data("\(toolID):\(name)".utf8) }
         // This model-free protocol fixture supplies no device-model coverage.
         return try ToolQualificationCaseExecution(caseID: "fixture-case", executionID: "\(toolID)-primary",
@@ -271,6 +290,7 @@ enum TestToolQualificationFixtures {
             executableArtifact: supportingArtifact(toolID: toolID, name: "tool-executable", producer: producer).reference,
             inputArtifacts: [supportingArtifact(toolID: toolID, name: "input", producer: producer).reference],
             phaseIDs: ["fixture"], metricPhaseIDs: ["pass": ["fixture"]],
+            metricDefinitionArtifacts: ["pass": supportingArtifact(toolID: toolID, name: "metric-definition", producer: producer).reference],
             modelReceiptArtifacts: [], observedMetrics: ["pass": 1]).canonicalData()
     }
 
@@ -282,11 +302,12 @@ enum TestToolQualificationFixtures {
         )
     }
 
-    private static func qualificationScope(toolID: String) -> ToolQualificationScope {
+    private static func qualificationScope(toolID: String) throws -> ToolQualificationScope {
         ToolQualificationScope(
             implementationID: toolID,
             toolVersion: "1.0.0",
-            binaryDigest: String(repeating: "1", count: 64),
+            binaryDigest: try supportingArtifact(toolID: toolID, name: "tool-executable",
+                producer: qualificationIssuer(toolID: toolID)).reference.digest.hexadecimalValue,
             algorithmVersion: "fixture-v1",
             processProfileID: "fixture-process",
             processProfileDigest: String(repeating: "2", count: 64),
@@ -297,7 +318,9 @@ enum TestToolQualificationFixtures {
                 implementationID: "\(toolID)-oracle-tool",
                 version: "1",
                 binaryDigest: String(repeating: "5", count: 64)
-            )
+            ),
+            assessmentPolicyArtifact: try supportingArtifact(toolID: toolID, name: "metric-policy",
+                producer: qualificationIssuer(toolID: toolID)).reference
         )
     }
 }

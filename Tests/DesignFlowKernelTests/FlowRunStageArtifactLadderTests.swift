@@ -178,19 +178,28 @@ extension FlowRunLedgerSummaryTests {
     #expect((result.ladder.summary.stageCategoryCounts?["postLayoutComparison"] ?? 0) == 1)
     #expect((result.ladder.summary.handoffRefCount ?? 0) >= 7)
     #expect(result.ladder.summary.statusRefCount == 7)
+    let retainedLedger = try await TestFlowInfrastructure.bound(to: root).loadRunLedger(runID: runID)
+    func retainedLocation(_ path: String) throws -> String {
+        let relativePath = String(path.dropFirst(".xcircuite/".count))
+        let binding = try #require(retainedLedger.artifacts.first {
+            guard case .local(_, _, let storedPath) = $0.availability else { return false }
+            return storedPath.stringValue == relativePath
+        })
+        return binding.availabilityDescription
+    }
     let signoffCoverage = try #require(result.ladder.signoffManifestCoverage)
     #expect(signoffCoverage.missingRoles.isEmpty)
     #expect(signoffCoverage.unsignedArtifactPaths.isEmpty)
     #expect(signoffCoverage.allRequiredArtifactsHaveHashesAndByteCounts)
     #expect(Set(signoffCoverage.satisfiedRoles) == Set(signoffCoverage.requiredRoles))
-    #expect(signoffCoverage.artifactPathsByRole["generated-layout"]?.contains(exportPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["signoff-input"]?.contains(exportPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(drcPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(lvsPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(pexPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["post-layout-report"]?.contains(postLayoutPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["review-ref"]?.contains(reviewPath) == true)
-    #expect(signoffCoverage.artifactPathsByRole["run-manifest"]?.contains(".xcircuite/runs/\(runID)/manifest.json") == true)
+    #expect(signoffCoverage.artifactPathsByRole["generated-layout"]?.contains(try retainedLocation(exportPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["signoff-input"]?.contains(try retainedLocation(exportPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(try retainedLocation(drcPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(try retainedLocation(lvsPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(try retainedLocation(pexPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["post-layout-report"]?.contains(try retainedLocation(postLayoutPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["review-ref"]?.contains(try retainedLocation(reviewPath)) == true)
+    #expect(signoffCoverage.artifactPathsByRole["run-manifest"]?.contains(try retainedLocation(".xcircuite/runs/\(runID)/manifest.json")) == true)
 
     let drcStage = try #require(result.ladder.stages.first { $0.stageID == "003-drc" })
     #expect(drcStage.category == "drc")
@@ -404,20 +413,21 @@ extension FlowRunLedgerSummaryTests {
         workspaceID: try testWorkspaceID(for: root)
     )
 
+    let summaryLocation = try #require(bundle.artifacts.first).binding.availabilityDescription
     #expect(ladder.readiness == .blocked)
     #expect(ladder.summary.invalidArtifactCount == 1)
     let drcStage = try #require(ladder.stages.first { $0.stageID == "001-drc" })
-    #expect(drcStage.handoffRefs?.contains { $0.artifactPath == summaryPath } != true)
+    #expect(drcStage.handoffRefs?.contains { $0.artifactPath == summaryLocation } != true)
     #expect(drcStage.roleCoverage.contains {
         $0.role == "stage-summary"
             && $0.verifiedCount == 0
             && $0.issueCount == 1
-            && $0.artifactPaths == [summaryPath]
+            && $0.artifactPaths == [summaryLocation]
     })
     let signoffCoverage = try #require(ladder.signoffManifestCoverage)
-    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(summaryPath) != true)
+    #expect(signoffCoverage.artifactPathsByRole["signoff-summary"]?.contains(summaryLocation) != true)
     #expect(signoffCoverage.missingRoles.contains("signoff-summary"))
-    #expect(signoffCoverage.unsignedArtifactPaths == [summaryPath])
+    #expect(signoffCoverage.unsignedArtifactPaths == [summaryLocation])
     #expect(!signoffCoverage.allRequiredArtifactsHaveHashesAndByteCounts)
 }
 

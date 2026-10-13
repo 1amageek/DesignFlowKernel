@@ -974,6 +974,15 @@ struct DefaultFlowOrchestratorTests {
         let root = try makeTemporaryRoot("cancel")
         defer { removeTemporaryRoot(root) }
 
+        var request = FlowOperationRequest(workspaceID: try testWorkspaceID(for: root),
+            runID: "run-cancel", intent: "Run cancelled by reviewer",
+            stages: [FlowStageDefinition(stageID: "001-drc", displayName: "DRC")])
+        let initial = try await makeTestOrchestrator(projectRoot: root).run(request: request,
+            toolRegistry: ToolRegistry(), healthResults: [:],
+            executors: [ThrowingStageExecutor(stageID: "001-drc", toolID: "drc-tool")])
+        #expect(initial.status == .failed)
+        request.allowExistingRun = true
+
         let cancellation = try await makeTestCancellationRecorder(projectRoot: root).requestCancellation(
             workspaceID: try testWorkspaceID(for: root),
             runID: "run-cancel",
@@ -983,15 +992,7 @@ struct DefaultFlowOrchestratorTests {
         #expect(cancellation.status == "recorded")
 
         let result = try await makeTestOrchestrator(projectRoot: root).run(
-            request: FlowOperationRequest(
-                workspaceID: try testWorkspaceID(for: root),
-                runID: "run-cancel",
-                intent: "Run cancelled by reviewer",
-                stages: [
-                    FlowStageDefinition(stageID: "001-drc", displayName: "DRC"),
-                ],
-                allowExistingRun: true
-            ),
+            request: request,
             toolRegistry: ToolRegistry(),
             healthResults: [:],
             executors: [
@@ -2237,6 +2238,12 @@ private actor FailAfterInitialLedgerSave: FlowRunLedgerPersisting {
 
     init(underlying: any FlowRunLedgerPersisting) {
         self.underlying = underlying
+    }
+
+    func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
+        expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
+        try await underlying.admitRunResume(proposal, expectedRevision: expectedRevision,
+            expectedStatus: expectedStatus, expectedPlan: expectedPlan)
     }
 
     func loadRunLedger(runID: String) async throws -> FlowRunLedger {
