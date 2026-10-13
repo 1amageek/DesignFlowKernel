@@ -154,6 +154,29 @@ actor TestFlowInfrastructure: FlowRunInfrastructure, FlowRunLedgerPersisting, Fl
         return proposed
     }
 
+    func admitRunInitialStart(_ proposal: FlowRunLedger, expectedRevision: Int) async throws -> FlowRunLedger {
+        let key = runKey(runID: proposal.runID, projectRoot: projectRoot)
+        guard let current = ledgers[key] else {
+            throw FlowRunLedgerPersistenceError.resumeTargetNotFound(runID: proposal.runID)
+        }
+        try FlowRunLedgerCoordinator.validateInitialStartAdmission(proposal,
+            current: current, expectedRevision: expectedRevision)
+        let retained = Set(current.artifacts.map(\.reference))
+        guard Set(current.actions.flatMap(\.inputs) + current.actions.flatMap(\.outputs)).isSubset(of: retained) else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: current.runID,
+                reason: "Candidate action references are not retained.")
+        }
+        for binding in current.artifacts {
+            let data = try Data(contentsOf: artifactURL(relativePath: binding.requireLocalRelativePath()))
+            guard UInt64(data.count) == binding.reference.byteCount,
+                  try SHA256ContentDigester().digest(data: data) == binding.reference.digest else {
+                throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(
+                    path: binding.availabilityDescription, reason: "retained candidate mismatch")
+            }
+        }
+        return try storeLedger(proposal)
+    }
+
     func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
         expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
         let key = runKey(runID: proposal.runID, projectRoot: projectRoot)

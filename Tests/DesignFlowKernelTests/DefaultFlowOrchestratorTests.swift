@@ -2240,6 +2240,10 @@ private actor FailAfterInitialLedgerSave: FlowRunLedgerPersisting {
         self.underlying = underlying
     }
 
+    func admitRunInitialStart(_ proposal: FlowRunLedger, expectedRevision: Int) async throws -> FlowRunLedger {
+        try await underlying.admitRunInitialStart(proposal, expectedRevision: expectedRevision)
+    }
+
     func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
         expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
         try await underlying.admitRunResume(proposal, expectedRevision: expectedRevision,

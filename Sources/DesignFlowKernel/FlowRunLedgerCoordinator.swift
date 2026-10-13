@@ -199,6 +199,70 @@ public actor FlowRunLedgerCoordinator {
         }
     }
 
+    /// Acquires first-execution ownership for an exact precreated candidate run.
+    public func admitInitialStart(
+        _ expected: FlowRunLedger,
+        plan: FlowRunPlan,
+        at timestamp: Date = Date()
+    ) async throws -> FlowRunLedger {
+        guard expected.runManifest.status == .created else {
+            throw FlowRunLedgerPersistenceError.invalidTransition(runID: expected.runID,
+                from: expected.runManifest.status.rawValue, to: FlowRunStatus.running.rawValue)
+        }
+        guard expected.plan == nil,
+              !expected.artifacts.contains(where: { $0.logicalID == "run-plan" }),
+              plan.runID == expected.runID else {
+            throw FlowRunLedgerPersistenceError.protectedProjectionMutation(runID: expected.runID, field: "plan")
+        }
+        let (revision, overflow) = expected.runManifest.revision.addingReportingOverflow(1)
+        guard !overflow else { throw FlowRunLedgerPersistenceError.storageFailed("Run revision exhausted.") }
+        let effectiveTimestamp = max(timestamp, expected.runManifest.updatedAt)
+        var proposal = expected
+        proposal.plan = plan
+        Self.applyTransition(.running, to: &proposal.runManifest, at: effectiveTimestamp)
+        proposal.runManifest.revision = revision
+        proposal.runManifest.updatedAt = effectiveTimestamp
+        return try await persistence.admitRunInitialStart(proposal,
+            expectedRevision: expected.runManifest.revision)
+    }
+
+    /// Storage invokes this pure check inside its atomic boundary, then attests
+    /// retained artifact bytes before committing. No preparation belongs here.
+    public nonisolated static func validateInitialStartAdmission(
+        _ proposal: FlowRunLedger,
+        current: FlowRunLedger,
+        expectedRevision: Int
+    ) throws {
+        guard current.runID == proposal.runID else {
+            throw FlowRunLedgerPersistenceError.runIdentifierMismatch(requested: proposal.runID, stored: current.runID)
+        }
+        guard current.runManifest.revision == expectedRevision else {
+            throw FlowRunLedgerPersistenceError.concurrentUpdate(runID: current.runID,
+                expectedRevision: expectedRevision, actualRevision: current.runManifest.revision)
+        }
+        guard current.runManifest.status == .created else {
+            throw FlowRunLedgerPersistenceError.invalidTransition(runID: current.runID,
+                from: current.runManifest.status.rawValue, to: FlowRunStatus.running.rawValue)
+        }
+        guard current.plan == nil,
+              !current.artifacts.contains(where: { $0.logicalID == "run-plan" }),
+              let plan = proposal.plan, plan.runID == current.runID else {
+            throw FlowRunLedgerPersistenceError.protectedProjectionMutation(runID: current.runID, field: "plan")
+        }
+        let (revision, overflow) = expectedRevision.addingReportingOverflow(1)
+        guard !overflow else { throw FlowRunLedgerPersistenceError.storageFailed("Run revision exhausted.") }
+        var expected = current
+        expected.plan = plan
+        expected.runManifest.status = .running
+        expected.runManifest.revision = revision
+        expected.runManifest.startedAt = current.runManifest.startedAt ?? proposal.runManifest.updatedAt
+        expected.runManifest.finishedAt = nil
+        expected.runManifest.updatedAt = proposal.runManifest.updatedAt
+        guard expected == proposal, proposal.runManifest.updatedAt >= current.runManifest.updatedAt else {
+            throw FlowRunLedgerPersistenceError.protectedProjectionMutation(runID: current.runID, field: "initial-start")
+        }
+    }
+
     /// Acquires execution ownership for the exact snapshot validated by resume.
     /// Storage atomicity protects separate coordinators and processes; actor
     /// isolation alone cannot protect a load/save pair across suspension.

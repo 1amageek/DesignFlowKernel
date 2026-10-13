@@ -837,6 +837,18 @@ private actor CoordinatedCASLedgerStore: FlowRunLedgerPersisting {
         self.ledger = ledger
     }
 
+    func admitRunInitialStart(_ proposal: FlowRunLedger, expectedRevision: Int) async throws -> FlowRunLedger {
+        let current = ledger
+        try FlowRunLedgerCoordinator.validateInitialStartAdmission(proposal,
+            current: current, expectedRevision: expectedRevision)
+        guard current.artifacts.isEmpty else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: current.runID,
+                reason: "This ledger-only fixture has no retained artifact reader.")
+        }
+        ledger = proposal
+        return proposal
+    }
+
     func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
         expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
         try FlowRunLedgerCoordinator.validateResumeAdmission(proposal, current: ledger,
@@ -880,6 +892,20 @@ private actor CoordinatedCASLedgerStore: FlowRunLedgerPersisting {
 private actor AtomicCreationLedgerStore: FlowRunLedgerPersisting {
     private(set) var storedLedger: FlowRunLedger?
 
+    func admitRunInitialStart(_ proposal: FlowRunLedger, expectedRevision: Int) async throws -> FlowRunLedger {
+        guard let current = storedLedger else {
+            throw FlowRunLedgerPersistenceError.resumeTargetNotFound(runID: proposal.runID)
+        }
+        try FlowRunLedgerCoordinator.validateInitialStartAdmission(proposal,
+            current: current, expectedRevision: expectedRevision)
+        guard current.artifacts.isEmpty else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: current.runID,
+                reason: "This ledger-only fixture has no retained artifact reader.")
+        }
+        storedLedger = proposal
+        return proposal
+    }
+
     func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
         expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
         guard let ledger = storedLedger else {
@@ -918,6 +944,10 @@ private actor AtomicCreationLedgerStore: FlowRunLedgerPersisting {
 private struct FailingLedgerStore: FlowRunLedgerPersisting {
     let error: FlowRunLedgerPersistenceError
 
+    func admitRunInitialStart(_ proposal: FlowRunLedger, expectedRevision: Int) async throws -> FlowRunLedger {
+        throw error
+    }
+
     func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,
         expectedStatus: FlowRunStatus, expectedPlan: FlowArtifactBinding) async throws -> FlowRunLedger {
         throw error
@@ -942,6 +972,18 @@ private actor InMemoryLedgerStore: FlowRunLedgerPersisting {
 
     init(ledger: FlowRunLedger) {
         self.ledger = ledger
+    }
+
+    func admitRunInitialStart(_ proposal: FlowRunLedger, expectedRevision: Int) async throws -> FlowRunLedger {
+        let current = ledger
+        try FlowRunLedgerCoordinator.validateInitialStartAdmission(proposal,
+            current: current, expectedRevision: expectedRevision)
+        guard current.artifacts.isEmpty else {
+            throw FlowRunLedgerPersistenceError.artifactIntegrityFailure(path: current.runID,
+                reason: "This ledger-only fixture has no retained artifact reader.")
+        }
+        ledger = proposal
+        return proposal
     }
 
     func admitRunResume(_ proposal: FlowRunLedger, expectedRevision: Int,

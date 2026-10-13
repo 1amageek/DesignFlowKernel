@@ -83,16 +83,20 @@ public struct DefaultFlowOrchestrator: Sendable {
         var transitionedToRunning = false
         do {
             if let expectedLedger {
-                let retainedPlan = try await retainedRunPlanReference(for: request, ledger: expectedLedger)
                 let runPlan = FlowRunPlan(runID: request.runID, intent: request.intent,
                     toolchainProfile: request.toolchainProfile, stages: request.stages,
                     stageInputs: request.stageInputs)
-                do {
-                    _ = try await ledgerCoordinator.admitResume(expectedLedger,
-                        plan: runPlan, expectedPlan: retainedPlan)
-                } catch FlowRunLedgerPersistenceError.protectedProjectionMutation(let runID, let field)
-                    where field == "plan" {
-                    throw FlowExecutionError.existingRunPlanMismatch(runID)
+                if expectedLedger.runManifest.status == .created {
+                    _ = try await ledgerCoordinator.admitInitialStart(expectedLedger, plan: runPlan)
+                } else {
+                    let retainedPlan = try await retainedRunPlanReference(for: request, ledger: expectedLedger)
+                    do {
+                        _ = try await ledgerCoordinator.admitResume(expectedLedger,
+                            plan: runPlan, expectedPlan: retainedPlan)
+                    } catch FlowRunLedgerPersistenceError.protectedProjectionMutation(let runID, let field)
+                        where field == "plan" {
+                        throw FlowExecutionError.existingRunPlanMismatch(runID)
+                    }
                 }
                 transitionedToRunning = true
                 // A retained stop is terminalized without starting preparation.

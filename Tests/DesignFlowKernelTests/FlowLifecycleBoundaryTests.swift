@@ -6,6 +6,152 @@ import ToolQualification
 
 @Suite("Flow lifecycle boundaries", .timeLimit(.minutes(1)))
 struct FlowLifecycleBoundaryTests {
+    @Test func createdRunWithoutPlanStartsThroughOrchestrator() async throws {
+        let root = try temporaryRoot()
+        defer { removeRoot(root) }
+        let store = await TestFlowInfrastructure.bound(to: root)
+        let now = Date()
+        let manifest = try FlowRunManifest(runID: "candidate-first-start", status: .created,
+            actor: .init(kind: .agent, identifier: "candidate-producer"), createdAt: now, updatedAt: now)
+        _ = try await store.createRunLedger(FlowRunLedger(runID: manifest.runID, runManifest: manifest, stages: []))
+        let binding = try await store.persistArtifact(content: Data("canonical candidate".utf8),
+            logicalID: "candidate", relativePath: ArtifactRelativePath(segments: ["runs", manifest.runID, "candidate.json"]),
+            descriptor: ArtifactDescriptor(role: .input, kind: .other, format: .json),
+            runID: manifest.runID, producer: nil, mode: .immutable)
+        let coordinator = FlowRunLedgerCoordinator(persistence: store)
+        _ = try await coordinator.register(runID: manifest.runID, artifacts: [binding])
+        let action = FlowRunActionRecord(actionID: "candidate-publication", runID: manifest.runID,
+            actor: manifest.actor, actionKind: "candidate.publish", status: .succeeded,
+            outputs: [binding.reference])
+        _ = try await coordinator.appendAction(action)
+        let counter = LifecycleCounter()
+        let result = try await makeTestOrchestrator(projectRoot: root).run(
+            request: FlowOperationRequest(workspaceID: try testWorkspaceID(for: root),
+                runID: manifest.runID, intent: "Verify the same canonical candidate",
+                stages: [.init(stageID: "verify", displayName: "Verify")], allowExistingRun: true),
+            toolRegistry: ToolRegistry(), healthResults: [:],
+            executors: [LifecycleExecutor(stageID: "verify", status: .succeeded, counter: counter)])
+        #expect(result.status == .succeeded)
+        #expect(await counter.executions == 1)
+        let retained = try await store.loadRunLedger(runID: manifest.runID)
+        #expect(retained.plan?.runID == manifest.runID)
+        #expect(retained.runManifest.actor == manifest.actor)
+        #expect(retained.artifacts.contains(binding))
+        #expect(retained.actions.contains(action))
+        #expect(try await store.loadArtifactContent(for: binding) == Data("canonical candidate".utf8))
+    }
+
+    @Test func competingInitialStartsAdmitOneBeforePreparation() async throws {
+        let root = try temporaryRoot()
+        defer { removeRoot(root) }
+        let store = await TestFlowInfrastructure.bound(to: root)
+        let now = Date()
+        let manifest = try FlowRunManifest(runID: "initial-race", status: .created,
+            actor: .init(kind: .agent, identifier: "producer"), createdAt: now, updatedAt: now)
+        let original = try await store.createRunLedger(FlowRunLedger(runID: manifest.runID,
+            runManifest: manifest, stages: []))
+        let barrier = InitialStartSnapshotBarrier(store: store)
+        let orchestrator = DefaultFlowOrchestrator(infrastructure: store, ledgerPersistence: barrier,
+            producer: try ProducerIdentity(kind: .library, identifier: "initial-start-tests", version: "1"),
+            progressStore: FlowRunProgressStore(persistence: store))
+        let request = FlowOperationRequest(workspaceID: try testWorkspaceID(for: root),
+            runID: manifest.runID, intent: "Start once", stages: [.init(stageID: "verify", displayName: "Verify")],
+            allowExistingRun: true)
+        let hold = ResumePreparationBarrier()
+        let counter = LifecycleCounter()
+        let outcomes = await withTaskGroup(of: Result<FlowRunResult, any Error>.self) { group in
+            for _ in 0..<2 {
+                group.addTask {
+                    do {
+                        return .success(try await orchestrator.run(request: request,
+                            toolRegistry: ToolRegistry(), healthResults: [:],
+                            executors: [LifecycleExecutor(stageID: "verify", status: .succeeded, counter: counter)],
+                            artifactPreparer: hold))
+                    } catch { return .failure(error) }
+                }
+            }
+            let loser = await group.next()
+            let prepared = await hold.waitUntilPrepared()
+            do {
+                let current = try await store.loadRunLedger(runID: manifest.runID)
+                #expect(current.runManifest.status == .running)
+                #expect(current.plan?.runID == manifest.runID)
+                #expect(current.stages == original.stages)
+                #expect(current.actions == original.actions)
+                #expect(original.artifacts.allSatisfy(current.artifacts.contains))
+                #expect(current.artifacts.allSatisfy { ["run-plan", "run-manifest"].contains($0.logicalID) })
+            } catch { Issue.record("Cannot load winning initial start: \(error)") }
+            #expect(prepared == 1)
+            #expect(await counter.executions == 0)
+            await hold.release()
+            return [loser, await group.next()]
+        }
+        #expect(outcomes.filter { if case .success(let result) = $0 { return result.status == .succeeded }; return false }.count == 1)
+        #expect(outcomes.filter {
+            if case .failure(let error) = $0, case .concurrentUpdate = error as? FlowRunLedgerPersistenceError { return true }
+            return false
+        }.count == 1)
+        #expect(await counter.executions == 1)
+        #expect(try await store.loadRunLedger(runID: manifest.runID).runManifest.status == .succeeded)
+    }
+
+    @Test(arguments: ["revision", "status", "plan", "projection"])
+    func initialAdmissionMismatchPreservesCreatedRun(mismatch: String) async throws {
+        let root = try temporaryRoot()
+        defer { removeRoot(root) }
+        let store = await TestFlowInfrastructure.bound(to: root)
+        let now = Date()
+        let manifest = try FlowRunManifest(runID: "initial-refusal", status: .created,
+            actor: .init(kind: .agent, identifier: "producer"), createdAt: now, updatedAt: now)
+        var current = FlowRunLedger(runID: manifest.runID, runManifest: manifest, stages: [])
+        let plan = FlowRunPlan(runID: manifest.runID, intent: "Start once", stages: [])
+        if mismatch == "status" {
+            current.runManifest.status = .running
+            current.runManifest.startedAt = now
+        }
+        if mismatch == "plan" { current.plan = plan }
+        let original = try await store.createRunLedger(FlowRunLedger(runID: manifest.runID,
+            runManifest: manifest, stages: []))
+        if current != original {
+            current.runManifest.revision += 1
+            _ = try await store.saveRunLedger(current)
+        }
+        let retained = try await store.loadRunLedger(runID: manifest.runID)
+        var proposal = retained
+        proposal.plan = plan
+        proposal.runManifest.status = .running
+        proposal.runManifest.startedAt = retained.runManifest.updatedAt
+        proposal.runManifest.revision += 1
+        if mismatch == "projection" { proposal.stages = [FlowStageResult(stageID: "unauthorized", status: .failed)] }
+        await #expect(throws: FlowRunLedgerPersistenceError.self) {
+            try await store.admitRunInitialStart(proposal,
+                expectedRevision: retained.runManifest.revision + (mismatch == "revision" ? 1 : 0))
+        }
+        #expect(try await store.loadRunLedger(runID: manifest.runID) == retained)
+    }
+
+    @Test func retainedCancellationSuppressesInitialPreparation() async throws {
+        let root = try temporaryRoot()
+        defer { removeRoot(root) }
+        let store = await TestFlowInfrastructure.bound(to: root)
+        let now = Date()
+        let manifest = try FlowRunManifest(runID: "initial-cancel", status: .created,
+            actor: .init(kind: .agent, identifier: "producer"), createdAt: now, updatedAt: now)
+        _ = try await store.createRunLedger(FlowRunLedger(runID: manifest.runID, runManifest: manifest, stages: []))
+        _ = try await makeTestCancellationRecorder(projectRoot: root).requestCancellation(
+            workspaceID: try testWorkspaceID(for: root), runID: manifest.runID,
+            requestedBy: "reviewer", reason: "Stop initial verification.")
+        let counter = LifecycleCounter()
+        let result = try await makeTestOrchestrator(projectRoot: root).run(
+            request: FlowOperationRequest(workspaceID: try testWorkspaceID(for: root), runID: manifest.runID,
+                intent: "Start once", stages: [.init(stageID: "verify", displayName: "Verify")], allowExistingRun: true),
+            toolRegistry: ToolRegistry(), healthResults: [:],
+            executors: [LifecycleExecutor(stageID: "verify", status: .succeeded, counter: counter)],
+            artifactPreparer: RefusingResumePreparer())
+        #expect(result.status == .cancelled)
+        #expect(await counter.executions == 0)
+    }
+
     @Test(arguments: ["success", "failure", "throw"])
     func cancellationReturnedWithResultStopsFinalStageAndRetry(outcome: String) async throws {
         let root = try temporaryRoot()

@@ -14,6 +14,29 @@ Exact attested snapshot and plan
        -> loser: typed refusal, without finalizing or modifying the winner
 ```
 
+`FlowRunLedgerPersisting.admitRunInitialStart(_:expectedRevision:)` is a required
+atomic operation with no default. It admits only an exact created snapshot whose
+plan is nil and whose retained artifacts contain no `run-plan` binding. The kernel
+binds the requested first typed plan and prepares running/next-revision lifecycle
+fields. Storage compares current revision and created/no-plan state, validates the
+complete proposed projection and attests all retained candidate evidence in the
+same durable transaction that commits the proposal. Candidate actions, artifacts,
+design diff, progress and all other non-lifecycle fields remain unchanged. The
+public pure `FlowRunLedgerCoordinator.validateInitialStartAdmission` owns that
+projection check; storage owns bytes and commit atomicity. Revision overflow and
+stale/status/plan/projection/integrity conflicts fail without mutation.
+
+The existing-run orchestrator distinguishes this first start from failed/blocked
+resume before any workspace/artifact preparation, plan persistence, progress or
+stage dispatch. A losing caller never terminalizes the winner. A retained stop is
+observed after admission and suppresses preparation and execution. Setup failure
+after ownership uses the existing explicit failure terminalization; it never
+fabricates a retained plan or weakens later resume's exact-plan requirement. New
+run creation retains its existing atomic-create path. There is no crash takeover,
+schema change or load/save fallback. Host owns separate-store/process races and
+actual same-candidate verification; kernel lifecycle tests own the first-start,
+competing caller and pure admission refusal boundary.
+
 `FlowRunLedgerPersisting.admitRunResume(_:expectedRevision:expectedStatus:expectedPlan:)`
 is a required atomic operation, without a read/save default. The kernel permits
 only failed/blocked snapshots and prepares the running proposal. Storage compares

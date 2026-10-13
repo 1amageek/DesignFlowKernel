@@ -14,6 +14,17 @@ public protocol FlowRunLedgerPersisting: FlowRunLedgerLoading {
     func createRunLedger(_ ledger: FlowRunLedger) async throws -> FlowRunLedger
     func saveRunLedger(_ ledger: FlowRunLedger) async throws -> FlowRunLedger
 
+    /// Atomically starts an exact created/no-plan run with its first typed plan.
+    /// Compare revision, created status and absent plan/run-plan binding, validate
+    /// the complete kernel projection and attest retained candidate evidence in
+    /// the same durable storage transaction. Preserve all non-lifecycle fields.
+    /// Return after commit; a rejected caller must not modify the winning run.
+    /// A load followed by save is not an atomic admission implementation.
+    func admitRunInitialStart(
+        _ ledger: FlowRunLedger,
+        expectedRevision: Int
+    ) async throws -> FlowRunLedger
+
     /// Atomically admits the kernel-prepared running proposal for an exact
     /// failed/blocked snapshot. Compare revision, status and the canonical plan
     /// binding/bytes under the same storage transaction that commits the proposal.
