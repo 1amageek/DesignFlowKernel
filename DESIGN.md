@@ -2,7 +2,7 @@
 
 ## Stage III Lifecycle Contract
 
-Parent: [LSI system design](../DESIGN.md). This package owns lifecycle policy;
+Parent: [LSI system design](../../DESIGN.md). This package owns lifecycle policy;
 Xcircuite owns durable storage and CLI composition. The supported target remains
 macOS 14+ native SwiftPM. No new facade, executable, or persisted schema is added.
 
@@ -129,7 +129,7 @@ filesystem handling; kernel lifecycle, public contracts and persisted schemas
 remain unchanged. A fixed Swift 6.4.0 build consumes clean normal checkouts without
 automatic resolution. Existing original-retention tests verify decoded completed
 evidence and rejection after missing or altered original bytes.
-[Compatibility evidence](../.verification/runs/s3-stageIII-20261013-2e1f3af7/s3m-flow-native/proof.json)
+[Compatibility evidence](../../.verification/runs/s3-stageIII-20261013-2e1f3af7/s3m-flow-native/proof.json)
 reuses the unchanged `flow03k` lifecycle and package proofs. This Native library
 scope adds no host process, CLI, portable or physical qualification claim.
 
@@ -243,4 +243,4 @@ and exact executable digest; a passing pre-tamper assessment precedes refusal te
 Explicit corpus-required trust evaluation
 refuses missing or same-size altered originals. The fixture has no oracle case or
 process qualification and establishes no model coverage. The canonical execution
-schema remains owned by [ToolQualification](../ToolQualification/DESIGN.md).
+schema remains owned by [ToolQualification](../../Foundation/ToolQualification/DESIGN.md).
