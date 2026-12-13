@@ -466,6 +466,11 @@ private func binding(
     #expect(resumed.result.status == .succeeded)
     #expect(resumed.summary.status == .succeeded)
     #expect(resumed.summary.approvalCount == 1)
+    let original = try #require(ledger.toolchain)
+    #expect(original.stages.first?.selectedToolID == "native-drc")
+    #expect(original.stages.first?.evaluations.isEmpty == false)
+    let stored = try await TestFlowInfrastructure.bound(to: root).loadRunLedger(runID: "run-1")
+    #expect(stored.toolchain == original)
     #expect(resumed.summary.stages.first?.gates.contains {
         $0.gateID == "approval" && $0.status == .passed
     } == true)
@@ -782,6 +787,9 @@ private func binding(
     )
 
     #expect(resumed.result.status == .blocked)
+    let original = try #require(ledger.toolchain)
+    let stored = try await store.loadRunLedger(runID: "run-1")
+    #expect(stored.toolchain == original)
     #expect(resumed.result.stages.first?.gates.contains {
         $0.gateID == "approval" && $0.status == .incomplete
     } == true)
@@ -900,13 +908,16 @@ private func binding(
         toolRegistry: ToolRegistry(),
         healthResults: [:],
         executors: [
-            SummaryStageExecutor(stageID: "001-prepare", toolID: "prepare-tool", status: .succeeded),
-            SummaryStageExecutor(stageID: "002-verify", toolID: "verify-tool", status: .succeeded),
+            SummaryStageExecutor(stageID: "001-prepare", toolID: "unused-replacement", status: .succeeded),
+            SummaryStageExecutor(stageID: "002-verify", toolID: "repaired-tool", status: .succeeded),
         ]
     )
     #expect(resumed.result.status == .succeeded)
     #expect(resumed.result.stages.map(\.stageID) == ["001-prepare", "002-verify"])
     #expect(resumed.summary.status == .succeeded)
+    let stored = try await TestFlowInfrastructure.bound(to: root).loadRunLedger(runID: "run-1")
+    let toolchain = try #require(stored.toolchain)
+    #expect(toolchain.stages.map(\.executorToolID) == ["prepare-tool", "repaired-tool"])
 }
 
 @Test func resumerRejectsCancelledRuns() async throws {

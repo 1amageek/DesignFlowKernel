@@ -78,6 +78,19 @@ public struct DefaultFlowOrchestrator: Sendable {
                     toolchainProfile: request.toolchainProfile, stages: request.stages,
                     stageInputs: request.stageInputs), stages: []))
         }
+        // Read selections from the exact snapshot admitted by the ledger CAS.
+        // Reused results belong to their original invocation, even when the
+        // caller supplies different executors to repair a failed suffix.
+        let priorRecords = try retainedToolchainRecords(from: expectedLedger, runID: request.runID)
+        func retainedSelection(for stageID: String) throws -> FlowToolchainStageRecord {
+            guard let record = priorRecords[stageID] else {
+                throw FlowRunLedgerPersistenceError.invalidTerminalProjection(
+                    runID: request.runID, issue: .toolchainStageInventoryMismatch
+                )
+            }
+            return record
+        }
+
         var planBinding: FlowArtifactBinding
         var preparedRunArtifacts: [FlowArtifactBinding] = []
         var transitionedToRunning = false
@@ -263,15 +276,16 @@ public struct DefaultFlowOrchestrator: Sendable {
                    for: stage,
                    runID: request.runID
             ) {
+                let retainedRecord = try retainedSelection(for: stage.stageID)
                 stageResults.append(persisted)
-                toolchainRecords.append(configuredToolchainRecord)
+                toolchainRecords.append(retainedRecord)
                 try await progressStore.appendEvent(
                     runID: request.runID,
                     kind: progressKind(for: persisted.status),
                     stageID: stage.stageID,
                     stageStatus: persisted.status,
                     runStatus: aggregateStatus(stageResults),
-                    message: "Stage \(stage.stageID) reused its persisted successful result during resume."
+                    message: "Stage \(stage.stageID) reused its persisted successful result during resume. Retained executor \(retainedRecord.executorToolID)."
                 )
                 continue
             }
@@ -287,13 +301,14 @@ public struct DefaultFlowOrchestrator: Sendable {
                 case .none:
                     break
                 case .approved(let result):
+                    let retainedRecord = try retainedSelection(for: stage.stageID)
                     try await persistStageResult(
                         result,
                         runID: request.runID,
                         workspaceID: request.workspaceID
                     )
                     stageResults.append(result)
-                    toolchainRecords.append(configuredToolchainRecord)
+                    toolchainRecords.append(retainedRecord)
                     try await progressStore.appendEvent(
                         runID: request.runID,
                         kind: progressKind(for: result.status),
@@ -304,13 +319,14 @@ public struct DefaultFlowOrchestrator: Sendable {
                     )
                     continue
                 case .blocked(let result):
+                    let retainedRecord = try retainedSelection(for: stage.stageID)
                     try await persistStageResult(
                         result,
                         runID: request.runID,
                         workspaceID: request.workspaceID
                     )
                     stageResults.append(result)
-                    toolchainRecords.append(configuredToolchainRecord)
+                    toolchainRecords.append(retainedRecord)
                     try await progressStore.appendEvent(
                         runID: request.runID,
                         kind: .stageBlocked,
@@ -334,13 +350,14 @@ public struct DefaultFlowOrchestrator: Sendable {
                     )
                     return runResult
                 case .rejected(let result):
+                    let retainedRecord = try retainedSelection(for: stage.stageID)
                     try await persistStageResult(
                         result,
                         runID: request.runID,
                         workspaceID: request.workspaceID
                     )
                     stageResults.append(result)
-                    toolchainRecords.append(configuredToolchainRecord)
+                    toolchainRecords.append(retainedRecord)
                     try await progressStore.appendEvent(
                         runID: request.runID,
                         kind: progressKind(for: result.status),
@@ -1472,6 +1489,36 @@ public struct DefaultFlowOrchestrator: Sendable {
             workspaceID: workspaceID,
             mode: .replaceable
         )
+    }
+
+    private func retainedToolchainRecords(
+        from ledger: FlowRunLedger?,
+        runID: String
+    ) throws -> [String: FlowToolchainStageRecord] {
+        guard let ledger else { return [:] }
+        let invalidInventory = FlowRunLedgerPersistenceError.invalidTerminalProjection(
+            runID: runID, issue: .toolchainStageInventoryMismatch
+        )
+        guard let manifest = ledger.toolchain else {
+            guard ledger.stages.isEmpty else { throw invalidInventory }
+            return [:]
+        }
+        guard manifest.runID == runID else {
+            throw FlowRunLedgerPersistenceError.invalidTerminalProjection(
+                runID: runID, issue: .toolchainRunIdentifierMismatch(expected: runID, actual: manifest.runID)
+            )
+        }
+        var records: [String: FlowToolchainStageRecord] = [:]
+        for record in manifest.stages {
+            guard records.updateValue(record, forKey: record.stageID) == nil else {
+                throw invalidInventory
+            }
+        }
+        guard records.count == ledger.stages.count,
+              Set(ledger.stages.map(\.stageID)) == Set(records.keys) else {
+            throw invalidInventory
+        }
+        return records
     }
 
     private func reusableStageResult(

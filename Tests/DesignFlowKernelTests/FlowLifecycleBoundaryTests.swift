@@ -251,6 +251,47 @@ struct FlowLifecycleBoundaryTests {
         #expect(finished.terminalStatus == .succeeded)
     }
 
+    @Test(arguments: ["missing", "duplicate", "wrongRun"])
+    func malformedToolchainCannotStartResume(fault: String) async throws {
+        let root = try temporaryRoot()
+        defer { removeRoot(root) }
+        let store = await TestFlowInfrastructure.bound(to: root)
+        let workspaceID = try testWorkspaceID(for: root)
+        let orchestrator = try await makeTestOrchestrator(projectRoot: root)
+        _ = try await orchestrator.run(
+            request: FlowOperationRequest(workspaceID: workspaceID, runID: "selection",
+                intent: "Retry", stages: [FlowStageDefinition(stageID: "verify", displayName: "Verify")]),
+            toolRegistry: ToolRegistry(), healthResults: [:],
+            executors: [LifecycleExecutor(stageID: "verify", status: .failed, counter: LifecycleCounter())])
+        let original = try await store.loadRunLedger(runID: "selection")
+        let plan = try #require(original.plan)
+        var request = plan.makeRequest(workspaceID: workspaceID)
+        request.allowExistingRun = true
+        var invalid = original
+        let record = try #require(original.toolchain?.stages.first)
+        let issue: FlowTerminalProjectionIssue
+        switch fault {
+        case "missing":
+            invalid.toolchain = nil
+            issue = .toolchainStageInventoryMismatch
+        case "duplicate":
+            invalid.toolchain?.stages.append(record)
+            issue = .toolchainStageInventoryMismatch
+        default:
+            invalid.toolchain?.runID = "different"
+            issue = .toolchainRunIdentifierMismatch(expected: "selection", actual: "different")
+        }
+        let counter = LifecycleCounter()
+        let failure = FlowRunLedgerPersistenceError.invalidTerminalProjection(runID: "selection", issue: issue)
+        await #expect(throws: failure) {
+            _ = try await orchestrator.run(request: request, toolRegistry: ToolRegistry(), healthResults: [:],
+                executors: [LifecycleExecutor(stageID: "verify", status: .succeeded, counter: counter)],
+                artifactPreparer: nil, resumeLedger: invalid)
+        }
+        #expect(await counter.executions == 0)
+        #expect(try await store.loadRunLedger(runID: "selection") == original)
+    }
+
     @Test func competingResumersAdmitOneBeforePreparation() async throws {
         let root = try temporaryRoot()
         defer { removeRoot(root) }

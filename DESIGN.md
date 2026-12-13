@@ -244,3 +244,13 @@ Explicit corpus-required trust evaluation
 refuses missing or same-size altered originals. The fixture has no oracle case or
 process qualification and establishes no model coverage. The canonical execution
 schema remains owned by [ToolQualification](../../Foundation/ToolQualification/DESIGN.md).
+
+### Selection evidence across attempts
+
+[Resume evidence](SPEC.md) belongs to the orchestrator. The admitted ledger
+snapshot remains immutable for one attempt. Before reusing a result or
+projecting a persisted decision, select its record by stage ID from that
+snapshot. Only a new execution enters tool evaluation. Reject missing or
+ambiguous retained records with a typed ledger projection error. An index
+local to the invocation takes linear time and space in prior stages and
+requires no new storage, locks, I/O or change to the persisted schema.
