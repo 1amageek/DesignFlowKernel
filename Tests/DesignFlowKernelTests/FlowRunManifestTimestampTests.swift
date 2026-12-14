@@ -5,7 +5,8 @@ import Testing
 @Suite("Run manifest timestamp persistence")
 struct FlowRunManifestTimestampTests {
     @Test(arguments: ["2026-12-13T17:38:40", "2026-12-13T17:41:01",
-                      "1999-12-31T23:59:59", "2024-02-29T23:59:59", "2024-03-01T00:00:00"])
+                      "1999-12-31T23:59:59", "2000-12-31T23:59:59",
+                      "2001-01-01T00:00:00", "2024-02-29T23:59:59", "2024-03-01T00:00:00"])
     func persistedMillisecondsAreFixedPoints(second: String) throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()

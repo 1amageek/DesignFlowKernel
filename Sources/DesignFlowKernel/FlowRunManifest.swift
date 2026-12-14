@@ -266,11 +266,20 @@ public struct FlowRunManifest: Sendable, Hashable, Codable {
         let seconds = date.timeIntervalSinceReferenceDate
         let whole = seconds.rounded(.down)
         let milliseconds = ((seconds - whole) * 1_000).rounded()
-        let canonical = whole + milliseconds / 1_000
-        let projection = seconds == canonical
-            ? Date(timeIntervalSinceReferenceDate: whole + (milliseconds + 0.5) / 1_000)
-            : date
-        try container.encode(timestampStyle.format(projection), forKey: key)
+        let style = timestampStyle
+        if milliseconds < 1_000 {
+            let midpoint = Date(timeIntervalSinceReferenceDate: whole + (milliseconds + 0.5) / 1_000)
+            let candidate = style.format(midpoint)
+            // Near the reference epoch, parsing calendar components can
+            // yield a different Double from direct fractional arithmetic.
+            // Use the decoder's own value as the identity check.
+            let decoded = try style.parse(candidate)
+            if date == decoded {
+                try container.encode(candidate, forKey: key)
+                return
+            }
+        }
+        try container.encode(style.format(date), forKey: key)
     }
 
     private static var timestampStyle: Date.ISO8601FormatStyle {
