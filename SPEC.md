@@ -17,3 +17,19 @@ still records the configured stage without claiming a selection.
 [ResumeSelection](docs/formal/ResumeSelection.tla) checks provenance routing
 for two stages and two resume attempts. It assumes the existing plan and
 ledger admission contracts. It does not prove persistent storage integrity.
+
+## Schema 3 lifecycle timestamps
+
+FlowRunManifest owns the ISO 8601 UTC millisecond projection of createdAt,
+updatedAt, startedAt and finishedAt. Once a timestamp has been persisted at
+millisecond precision, reading and rewriting it any number of times must
+preserve its instant. Keep the existing truncation of finer input and the
+absence of optional fields. Reject invalid timestamps and lifecycle order.
+
+The codec is a pure value transformation. It introduces no lifecycle state or
+transition. For canonical millisecond values the required law is
+`decode(encode(t)) == t`. Verify all millisecond positions of the two observed
+failures, second and day boundaries, submillisecond inputs and invalid data in
+[FlowRunManifestTimestampTests](Tests/DesignFlowKernelTests/FlowRunManifestTimestampTests.swift).
+The independent-store rejection revision test in Xcircuite must retain the
+terminal time across both a contested write and a fresh ledger read.

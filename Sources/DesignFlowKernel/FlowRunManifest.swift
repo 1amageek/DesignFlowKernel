@@ -259,7 +259,18 @@ public struct FlowRunManifest: Sendable, Hashable, Codable {
         guard let date else {
             return
         }
-        try container.encode(timestampStyle.format(date), forKey: key)
+        // ISO8601FormatStyle truncates fractional seconds. A parsed millisecond
+        // can lie just below its decimal boundary in Date's binary storage.
+        // Format exact millisecond instants from inside their own interval.
+        // Preserve the existing truncation for finer, unpersisted values.
+        let seconds = date.timeIntervalSinceReferenceDate
+        let whole = seconds.rounded(.down)
+        let milliseconds = ((seconds - whole) * 1_000).rounded()
+        let canonical = whole + milliseconds / 1_000
+        let projection = seconds == canonical
+            ? Date(timeIntervalSinceReferenceDate: whole + (milliseconds + 0.5) / 1_000)
+            : date
+        try container.encode(timestampStyle.format(projection), forKey: key)
     }
 
     private static var timestampStyle: Date.ISO8601FormatStyle {
