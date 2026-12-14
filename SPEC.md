@@ -33,3 +33,18 @@ failures, second and day boundaries, submillisecond inputs and invalid data in
 [FlowRunManifestTimestampTests](Tests/DesignFlowKernelTests/FlowRunManifestTimestampTests.swift).
 The independent-store rejection revision test in Xcircuite must retain the
 terminal time across both a contested write and a fresh ledger read.
+
+## Release requirement selection
+
+The run ledger owns action append order. An artifact inventory represents
+retained locations and can be path sorted. Preserve existing single-binding
+lookups. Where a logical requirement has multiple retained versions, the
+most recent action emitting a matching exact reference must belong to this
+run, be successful and identify exactly one binding. Fail closed if no action
+selects a version, if it is ambiguous, or if the selected evidence fails
+validation. Preserve all earlier records. Selection reads the admitted
+snapshot and introduces no new state, ordering or storage protocol.
+
+An absent artifact keeps its requirement-specific missing diagnostic.
+A retained role without an admissible selection reports
+release-envelope-evidence-selection-unresolved.

@@ -36,7 +36,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
             runID: runID,
             workspaceID: workspaceID,
             decisionPacketValidation: validation,
-            retainedArtifacts: ledgerResult.retainedArtifacts,
+            ledger: ledgerResult.ledger,
             maxEvidenceAgeDays: maxEvidenceAgeDays
         )
         let diagnostics = releaseDiagnostics(
@@ -60,12 +60,12 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
     private func loadRunLedger(
         runID: String,
         workspaceID: FlowWorkspaceID
-    ) async -> (retainedArtifacts: [FlowArtifactBinding]?, diagnostic: FlowDiagnostic?) {
+    ) async -> (ledger: FlowRunLedger?, diagnostic: FlowDiagnostic?) {
         do {
             let ledger = try await loader.loadRunLedger(
                 runID: runID
             )
-            return (ledger.artifacts, nil)
+            return (ledger, nil)
         } catch {
             return (
                 nil,
@@ -82,7 +82,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
         runID: String,
         workspaceID: FlowWorkspaceID,
         decisionPacketValidation: FlowRunDecisionPacketValidationResult,
-        retainedArtifacts: [FlowArtifactBinding]?,
+        ledger: FlowRunLedger?,
         maxEvidenceAgeDays: Int?
     ) async -> [FlowRunReleaseEnvelope.Requirement] {
         let corpus = await retainedArtifactRequirement(
@@ -95,7 +95,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
                 ageDiagnosticPrefix: "release-envelope-corpus-history",
                 runID: runID,
                 workspaceID: workspaceID,
-                retainedArtifacts: retainedArtifacts,
+                ledger: ledger,
                 maxEvidenceAgeDays: maxEvidenceAgeDays
             )
         let performance = await retainedArtifactRequirement(
@@ -108,7 +108,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
                 ageDiagnosticPrefix: "release-envelope-performance-envelope",
                 runID: runID,
                 workspaceID: workspaceID,
-                retainedArtifacts: retainedArtifacts,
+                ledger: ledger,
                 maxEvidenceAgeDays: maxEvidenceAgeDays
             )
         let contract = await retainedArtifactRequirement(
@@ -121,7 +121,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
                 ageDiagnosticPrefix: "release-envelope-contract-audit",
                 runID: runID,
                 workspaceID: workspaceID,
-                retainedArtifacts: retainedArtifacts,
+                ledger: ledger,
                 maxEvidenceAgeDays: maxEvidenceAgeDays
             )
         let qualification = await retainedArtifactRequirement(
@@ -134,7 +134,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
                 ageDiagnosticPrefix: "release-envelope-release-qualification",
                 runID: runID,
                 workspaceID: workspaceID,
-                retainedArtifacts: retainedArtifacts,
+                ledger: ledger,
                 maxEvidenceAgeDays: maxEvidenceAgeDays
             )
         let retention = await retainedArtifactRequirement(
@@ -147,7 +147,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
                 ageDiagnosticPrefix: "release-envelope-retention-index",
                 runID: runID,
                 workspaceID: workspaceID,
-                retainedArtifacts: retainedArtifacts,
+                ledger: ledger,
                 maxEvidenceAgeDays: maxEvidenceAgeDays
             )
         return [
@@ -176,6 +176,30 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
         )
     }
 
+    private func retainedBinding(
+        for logicalID: String,
+        runID: String,
+        in ledger: FlowRunLedger?
+    ) -> FlowArtifactBinding? {
+        guard let ledger, ledger.runID == runID else { return nil }
+        let candidates = ledger.artifacts.filter { $0.logicalID == logicalID }
+        guard candidates.count > 1 else { return candidates.first }
+
+        // Inventory order is location-dependent. Only an action can select a version.
+        let byReference = Dictionary(grouping: candidates, by: \.reference)
+        for action in ledger.actions.reversed() {
+            var selected: FlowArtifactBinding?
+            for output in action.outputs {
+                guard let matches = byReference[output] else { continue }
+                guard action.runID == runID, action.status == .succeeded,
+                      matches.count == 1, selected == nil else { return nil }
+                selected = matches[0]
+            }
+            if let selected { return selected }
+        }
+        return nil
+    }
+
     private func retainedArtifactRequirement(
         requirementID: String,
         title: String,
@@ -186,14 +210,14 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
         ageDiagnosticPrefix: String,
         runID: String,
         workspaceID: FlowWorkspaceID,
-        retainedArtifacts: [FlowArtifactBinding]?,
+        ledger: FlowRunLedger?,
         maxEvidenceAgeDays: Int?
     ) async -> FlowRunReleaseEnvelope.Requirement {
         let path = "runs/\(runID)/\(relativePath)"
-        let reference = retainedArtifacts?.last { reference in
-            reference.logicalID == artifactID
-        }
+        let reference = retainedBinding(for: artifactID, runID: runID, in: ledger)
         guard let reference else {
+            let retained = ledger?.artifacts.contains { $0.logicalID == artifactID } == true
+            let code = retained ? "release-envelope-evidence-selection-unresolved" : missingDiagnosticCode
             return FlowRunReleaseEnvelope.Requirement(
                 requirementID: requirementID,
                 title: title,
@@ -202,7 +226,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
                 purpose: purpose,
                 artifactIDs: [artifactID],
                 artifactPaths: [path],
-                diagnosticCodes: [missingDiagnosticCode]
+                diagnosticCodes: [code]
             )
         }
 

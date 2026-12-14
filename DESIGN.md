@@ -253,3 +253,16 @@ snapshot. Only a new execution enters tool evaluation. Reject missing or
 ambiguous retained records with a typed ledger projection error. An index
 local to the invocation takes linear time and space in prior stages and
 requires no new storage, locks, I/O or change to the persisted schema.
+
+### Release evidence lookup
+
+| Input from the admitted snapshot | Envelope requirement |
+|---|---|
+| One retained binding | Apply the existing integrity, age and content checks. |
+| Several retained bindings | Match the logical ID and exact output against actions in reverse append order. A path, digest sort order or timestamp cannot establish recency. |
+| No selection or conflicting selection | Block the requirement before reading evidence. A malformed newly selected artifact cannot fall back to a previous version. |
+
+The envelope builder uses one ledger snapshot throughout lookup.
+FlowRunReleaseEnvelopeTests checks reordered bindings, a later invalid
+selection and missing or ambiguous output ownership. Host CLI tests exercise
+repeated retention index builds and terminal evidence retention.

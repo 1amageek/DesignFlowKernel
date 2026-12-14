@@ -355,6 +355,56 @@ extension FlowRunLedgerSummaryTests {
     #expect(result.envelope.replayActions.contains {
         $0.operation == .buildReleaseEnvelope && $0.readiness == .ready && $0.runID == "run-1"
     })
+
+    struct Snapshot: FlowRunLedgerLoading {
+        let ledger: FlowRunLedger
+        func loadRunLedger(runID: String) async throws -> FlowRunLedger { ledger }
+    }
+    let store = await TestFlowInfrastructure.bound(to: root)
+    let snapshot = try await store.loadRunLedger(runID: "run-1")
+    let role = "qualification-retention-index"
+    let current = try #require(snapshot.artifacts.first { $0.logicalID == role })
+    let summary = try #require(snapshot.artifacts.first { $0.logicalID == "drc-summary" })
+    let invalid = try FlowArtifactBinding(logicalID: role, reference: summary.reference,
+        availability: summary.availability, producer: summary.producer)
+    func action(_ id: String, _ outputs: [FlowArtifactBinding],
+                status: FlowRunActionStatus = .succeeded, run: String = "run-1") -> FlowRunActionRecord {
+        FlowRunActionRecord(actionID: id, runID: run, actor: .init(kind: .cli, identifier: "test"),
+            actionKind: "release.build-retention-index", status: status,
+            outputs: outputs.map(\.reference), createdAt: Date(timeIntervalSince1970: 0))
+    }
+    let old = action("old", [invalid])
+    let recent = action("recent", [current])
+    for order in [[invalid, current], [current, invalid]] {
+        let scenarios: [([FlowRunActionRecord], Bool)] = [
+            ([old, recent], true), ([recent, old], false), ([], false),
+            ([action("both", order)], false),
+            ([old, action("failed", [current], status: .failed)], false),
+            ([old, action("foreign", [current], run: "run-2")], false)
+        ]
+        for (actions, accepted) in scenarios {
+            var ledger = snapshot
+            ledger.artifacts.removeAll { $0.logicalID == role }
+            ledger.artifacts.append(contentsOf: order)
+            ledger.actions = actions
+            let builder = DefaultFlowRunReleaseEnvelopeBuilder(
+                decisionPacketValidator: await makeTestDecisionPacketValidator(projectRoot: root),
+                loader: Snapshot(ledger: ledger), persistence: store)
+            let built = try await builder.buildReleaseEnvelope(
+                runID: "run-1", workspaceID: try testWorkspaceID(for: root))
+            let item = try #require(built.envelope.requirements.first { $0.requirementID == "retention-index" })
+            if accepted {
+                #expect(item.status == .passed)
+                #expect(item.artifactPaths == [current.availabilityDescription])
+            } else {
+                #expect(item.status == .blocked)
+                if actions.last?.actionID != "old" {
+                    #expect(item.diagnosticCodes == ["release-envelope-evidence-selection-unresolved"])
+                }
+            }
+        }
+    }
+
 }
 
 @Test func releaseEnvelopeBlocksFailedCorpusHistoryAndContractAuditContent() async throws {
