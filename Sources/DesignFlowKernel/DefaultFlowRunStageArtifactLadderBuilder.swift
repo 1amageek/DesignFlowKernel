@@ -97,9 +97,6 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
         let reviewItemsByStage = Dictionary(grouping: reviewItems.filter { $0.stageID != nil }) {
             $0.stageID ?? ""
         }
-        let nextActionsByStage = Dictionary(grouping: bundle.summary.nextActions.filter { $0.stageID != nil }) {
-            $0.stageID ?? ""
-        }
         let artifactsByStage = Dictionary(grouping: stageArtifacts) { $0.stageID ?? "" }
         let stageSummaries = bundle.summary.stages
         let stages = stageSummaries.enumerated().map { offset, stageSummary in
@@ -135,8 +132,7 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
                 ),
                 retryRefs: retryRefs(from: stageResult?.attempts ?? []),
                 attempts: stageResult?.attempts ?? [],
-                reviewItems: reviewItemsByStage[stageSummary.stageID, default: []].sorted(by: reviewItemSort),
-                nextActions: nextActionsByStage[stageSummary.stageID, default: []].sorted(by: nextActionSort)
+                reviewItems: reviewItemsByStage[stageSummary.stageID, default: []].sorted(by: reviewItemSort)
             )
         }
         let runReviewItems = reviewItems
@@ -171,8 +167,6 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
             runArtifacts: sortedArtifacts(runArtifacts),
             stages: stages,
             runReviewItems: runReviewItems,
-            nextActions: bundle.summary.nextActions.sorted(by: nextActionSort),
-            replayActions: replayActions(from: bundle),
             signoffManifestCoverage: signoffManifestCoverage(from: artifacts)
         )
     }
@@ -204,9 +198,6 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
         }
         if artifact.purpose == .designDiff || artifact.binding.kind == .designDiff {
             return "edit"
-        }
-        if artifact.purpose.rawValue.hasPrefix("planning-") || artifact.binding.availabilityDescription.contains("/planning/") {
-            return "planning"
         }
         if artifact.purpose == .approval || artifact.purpose == .stageArtifactLadder || artifact.binding.availabilityDescription.contains("/review/") {
             return "review"
@@ -401,9 +392,6 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
         if searchable.contains("simulation") || searchable.contains("waveform") {
             return "simulation"
         }
-        if searchable.contains("planning") {
-            return "planning"
-        }
         return "other"
     }
 
@@ -549,7 +537,7 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
 
     private func isUnresolved(_ item: FlowRunReviewItem) -> Bool {
         switch item.status {
-        case .needsReview, .readyToResume, .needsRepair:
+        case .needsReview, .readyToResume, .failed:
             return true
         case .informational, .closed:
             return false
@@ -598,39 +586,6 @@ public struct DefaultFlowRunStageArtifactLadderBuilder: FlowRunStageArtifactLadd
             return severityRank(left.severity) > severityRank(right.severity)
         }
         return left.itemID < right.itemID
-    }
-
-    private func nextActionSort(_ left: FlowRunNextAction, _ right: FlowRunNextAction) -> Bool {
-        if severityRank(left.severity) != severityRank(right.severity) {
-            return severityRank(left.severity) > severityRank(right.severity)
-        }
-        return left.actionID < right.actionID
-    }
-
-    private func replayActions(
-        from bundle: FlowRunReviewBundle
-    ) -> [FlowRunSuggestedAction] {
-        let runIDIsValid = identifierPolicy.isValidRunID(bundle.runID)
-        let runID = runIDIsValid ? bundle.runID : nil
-        let readiness: FlowRunSuggestedActionReadiness = runIDIsValid ? .ready : .requiresInput
-        let reviewAction = FlowRunSuggestedAction(
-            id: "review-run",
-            readiness: readiness,
-            operation: .reviewRun,
-            runID: runID,
-            reason: "Rebuild the review bundle used by this stage artifact ladder."
-        )
-        let ladderAction = FlowRunSuggestedAction(
-            id: "build-stage-artifact-ladder",
-            readiness: readiness,
-            operation: .buildStageArtifactLadder,
-            runID: runID,
-            reason: "Rebuild and persist the stage-ordered artifact ladder for this run."
-        )
-        let suggestedActions = bundle.summary.nextActions.flatMap(\.suggestedActions)
-        return ([reviewAction, ladderAction] + suggestedActions).sorted { left, right in
-            left.id < right.id
-        }
     }
 
     private func severityRank(_ severity: FlowDiagnosticSeverity) -> Int {

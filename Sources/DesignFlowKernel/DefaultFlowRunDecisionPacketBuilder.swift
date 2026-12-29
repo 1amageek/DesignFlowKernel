@@ -61,18 +61,13 @@ public struct DefaultFlowRunDecisionPacketBuilder: FlowRunDecisionPacketBuilding
             reviewBundle: bundle,
             requiredArtifacts: requirements,
             unresolvedReviewItems: unresolvedItems,
-            completionIssues: issues,
-            replayActions: replayActions(from: bundle)
+            completionIssues: issues
         )
     }
 
     private func artifactRequirements(
         from bundle: FlowRunReviewBundle
     ) -> [FlowRunDecisionPacket.ArtifactRequirement] {
-        let roles = Set(bundle.artifacts.map { $0.purpose.rawValue })
-        let hasPlanning = roles.contains { role in
-            role.hasPrefix("planning-")
-        }
         let hasApprovalRecord = bundle.approvals.isEmpty == false
         let specifications: [(role: String, required: Bool, purpose: String)] = [
             ("run-manifest", true, "Preserve run identity, status, and registered artifact references."),
@@ -83,10 +78,6 @@ public struct DefaultFlowRunDecisionPacketBuilder: FlowRunDecisionPacketBuilding
             ("action-ledger", bundle.summary.actionCount > 0, "Preserve Human, Agent, and CLI actions in execution order."),
             ("design-diff", bundle.summary.designDiff != nil, "Expose proposed or accepted design changes for review."),
             ("approval", hasApprovalRecord, "Preserve explicit human approval or rejection records."),
-            ("planning-problem", hasPlanning, "Preserve the translated planning problem that created the candidate plan."),
-            ("planning-candidate-plan", hasPlanning, "Preserve selected planner steps and risk classifications."),
-            ("planning-plan-verification", hasPlanning, "Preserve planning correctness and post-execution verification gates."),
-            ("planning-rejected-plans", roles.contains("planning-rejected-plans"), "Preserve rejected feedback for re-planning."),
         ]
 
         return specifications.map { specification in
@@ -192,7 +183,6 @@ public struct DefaultFlowRunDecisionPacketBuilder: FlowRunDecisionPacketBuilding
                 severity: item.severity,
                 message: item.reason,
                 reviewItemID: item.itemID,
-                nextActionID: item.nextActionID,
                 artifactPaths: item.artifactPaths
             )
         }
@@ -214,22 +204,6 @@ public struct DefaultFlowRunDecisionPacketBuilder: FlowRunDecisionPacketBuilding
             return .blocked
         }
         return .needsReview
-    }
-
-    private func replayActions(
-        from bundle: FlowRunReviewBundle
-    ) -> [FlowRunSuggestedAction] {
-        let reviewAction = FlowRunSuggestedAction(
-            id: "review-run",
-            readiness: .ready,
-            operation: .reviewRun,
-            runID: bundle.runID,
-            reason: "Rebuild the review bundle used by this decision packet."
-        )
-        let suggestedActions = bundle.summary.nextActions.flatMap(\.suggestedActions)
-        return ([reviewAction] + suggestedActions).sorted { left, right in
-            left.id < right.id
-        }
     }
 
     private func severityRank(_ severity: FlowDiagnosticSeverity) -> Int {

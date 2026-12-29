@@ -103,7 +103,7 @@ public struct FlowArtifactEnvelopeValidator: Sendable {
         guard let result else {
             return
         }
-        guard result.schemaVersion == 1 else {
+        guard result.schemaVersion == FlowSchemaVersion2.currentValue else {
             throw FlowArtifactEnvelopeValidationError.invalidSchemaVersion(result.schemaVersion)
         }
         try validateNonEmpty(result.evaluationID, field: "evaluationResult.evaluationID")

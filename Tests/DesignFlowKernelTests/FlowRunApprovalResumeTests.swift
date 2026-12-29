@@ -7,7 +7,7 @@ import ToolQualification
 import DesignFlowKernel
 
 extension FlowRunLedgerSummaryTests {
-@Test func approvalRecorderWritesDecisionAndSummarySuggestsResume() async throws {
+@Test func approvalRecorderWritesDecisionAndReviewReportsIt() async throws {
     let root = try makeTemporaryRoot("agent-approval-api")
     defer { removeTemporaryRoot(root) }
     try await createBlockedApprovalRun(root: root, runID: "run-1")
@@ -19,6 +19,7 @@ extension FlowRunLedgerSummaryTests {
             stageID: "001-drc",
             verdict: .approved,
             reviewer: "reviewer-1",
+            reviewerKind: .human,
             note: "DRC report reviewed."
         )
     )
@@ -30,10 +31,12 @@ extension FlowRunLedgerSummaryTests {
     #expect(!result.approval.evidence.stageResult.reference.digest.hexadecimalValue.isEmpty)
     #expect(result.approval.evidence.stageResult.reference.byteCount > 0)
     #expect(result.summary.approvalCount == 1)
-    #expect(result.summary.nextActions.contains {
-        $0.kind == "resumeRun" && $0.stageID == "001-drc"
-    })
-    #expect(!result.summary.nextActions.contains { $0.kind == "decideApproval" })
+    let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
+        runID: "run-1",
+        workspaceID: try testWorkspaceID(for: root)
+    )
+    #expect(bundle.reviewItems.filter { $0.kind == .approvalGate }.map(\.itemID) == ["001-drc-approval-recorded"])
+    #expect(bundle.reviewItems.first { $0.kind == .approvalGate }?.status == .readyToResume)
 
     let persistedApproval = try await TestFlowInfrastructure.bound(to: root).loadApproval(
         runID: "run-1",
@@ -82,7 +85,8 @@ extension FlowRunLedgerSummaryTests {
         runID: "run-1",
         stageID: "001-drc",
         verdict: .approved,
-        reviewer: "reviewer-1"
+        reviewer: "reviewer-1",
+        reviewerKind: .human
     )
     _ = try await recorder.recordApproval(request)
 
@@ -144,6 +148,7 @@ extension FlowRunLedgerSummaryTests {
             stageID: "001-drc",
             verdict: .approved,
             reviewer: "reviewer-after-restart",
+            reviewerKind: .human,
             decidedAt: Date(timeIntervalSince1970: 1_900_000_000)
         )
     )
@@ -165,7 +170,8 @@ extension FlowRunLedgerSummaryTests {
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
     let store = await TestFlowInfrastructure.bound(to: root)
@@ -189,7 +195,8 @@ extension FlowRunLedgerSummaryTests {
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
     let store = await TestFlowInfrastructure.bound(to: root)
@@ -287,7 +294,8 @@ private func binding(
                 runID: "run-1",
                 stageID: "001-drc",
                 verdict: .approved,
-                reviewer: "reviewer-1"
+                reviewer: "reviewer-1",
+                reviewerKind: .human
             )
         )
     }
@@ -333,7 +341,7 @@ private func binding(
     }
 }
 
-@Test func approvalRecorderReturnsRejectedDecisionAndResumeAction() async throws {
+@Test func approvalRecorderReturnsRejectedDecision() async throws {
     let root = try makeTemporaryRoot("agent-approval-rejected")
     defer { removeTemporaryRoot(root) }
     try await createBlockedApprovalRun(root: root, runID: "run-1")
@@ -345,6 +353,7 @@ private func binding(
             stageID: "001-drc",
             verdict: .rejected,
             reviewer: "reviewer-1",
+            reviewerKind: .human,
             note: "Spacing violation still needs repair."
         )
     )
@@ -354,9 +363,12 @@ private func binding(
     #expect(result.approval.evidence.plan.reference.byteCount > 0)
     #expect(result.approval.evidence.stageResult.reference.byteCount > 0)
     #expect(result.summary.approvalCount == 1)
-    #expect(result.summary.nextActions.contains {
-        $0.kind == "resumeRun" && $0.stageID == "001-drc"
-    })
+    let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
+        runID: "run-1",
+        workspaceID: try testWorkspaceID(for: root)
+    )
+    #expect(bundle.reviewItems.filter { $0.kind == .approvalGate }.map(\.itemID) == ["001-drc-approval-recorded"])
+    #expect(bundle.reviewItems.first { $0.kind == .approvalGate }?.status == .readyToResume)
 }
 
 @Test func approvalRecorderRecordsAgentReviewerKind() async throws {
@@ -424,7 +436,8 @@ private func binding(
                 runID: "run-1",
                 stageID: "001-preflight",
                 verdict: .approved,
-                reviewer: "reviewer-1"
+                reviewer: "reviewer-1",
+                reviewerKind: .human
             )
         )
     }
@@ -445,7 +458,8 @@ private func binding(
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
 
@@ -474,7 +488,11 @@ private func binding(
     #expect(resumed.summary.stages.first?.gates.contains {
         $0.gateID == "approval" && $0.status == .passed
     } == true)
-    #expect(resumed.summary.nextActions.map(\.kind) == ["archiveOrContinue"])
+    let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
+        runID: "run-1",
+        workspaceID: try testWorkspaceID(for: root)
+    )
+    #expect(!bundle.reviewItems.contains { $0.kind == .approvalGate })
 }
 
 @Test func midFlowBlockedRunLoadsApprovesAndResumesRemainingStages() async throws {
@@ -580,6 +598,7 @@ private func binding(
             stageID: "001-review",
             verdict: .waived,
             reviewer: "reviewer-1",
+            reviewerKind: .human,
             note: "Accepted for this run."
         )
     )
@@ -652,7 +671,8 @@ private func binding(
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
 
@@ -681,7 +701,8 @@ private func binding(
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
     try await TestFlowInfrastructure.bound(to: root).writeJSON(
@@ -758,7 +779,8 @@ private func binding(
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
     let store = await TestFlowInfrastructure.bound(to: root)
@@ -1061,7 +1083,8 @@ private func binding(
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
 
@@ -1148,7 +1171,8 @@ private func binding(
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
 

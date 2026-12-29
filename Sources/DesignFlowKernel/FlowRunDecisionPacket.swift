@@ -1,7 +1,7 @@
 import Foundation
 
 public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public enum Readiness: String, Sendable, Hashable, Codable {
         case ready
@@ -47,7 +47,6 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
         public var message: String
         public var artifactRole: String?
         public var reviewItemID: String?
-        public var nextActionID: String?
         public var artifactPaths: [String]
 
         public init(
@@ -56,7 +55,6 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
             message: String,
             artifactRole: String? = nil,
             reviewItemID: String? = nil,
-            nextActionID: String? = nil,
             artifactPaths: [String] = []
         ) {
             self.code = code
@@ -64,7 +62,6 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
             self.message = message
             self.artifactRole = artifactRole
             self.reviewItemID = reviewItemID
-            self.nextActionID = nextActionID
             self.artifactPaths = artifactPaths
         }
     }
@@ -78,7 +75,6 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
     public var requiredArtifacts: [ArtifactRequirement]
     public var unresolvedReviewItems: [FlowRunReviewItem]
     public var completionIssues: [CompletionIssue]
-    public var replayActions: [FlowRunSuggestedAction]
 
     public init(
         packetID: String,
@@ -88,8 +84,7 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
         reviewBundle: FlowRunReviewBundle,
         requiredArtifacts: [ArtifactRequirement],
         unresolvedReviewItems: [FlowRunReviewItem],
-        completionIssues: [CompletionIssue],
-        replayActions: [FlowRunSuggestedAction]
+        completionIssues: [CompletionIssue]
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.packetID = packetID
@@ -100,7 +95,6 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
         self.requiredArtifacts = requiredArtifacts
         self.unresolvedReviewItems = unresolvedReviewItems
         self.completionIssues = completionIssues
-        self.replayActions = replayActions
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -113,7 +107,6 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
         case requiredArtifacts
         case unresolvedReviewItems
         case completionIssues
-        case replayActions
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,6 +127,5 @@ public struct FlowRunDecisionPacket: Sendable, Hashable, Codable {
         requiredArtifacts = try container.decode([ArtifactRequirement].self, forKey: .requiredArtifacts)
         unresolvedReviewItems = try container.decode([FlowRunReviewItem].self, forKey: .unresolvedReviewItems)
         completionIssues = try container.decode([CompletionIssue].self, forKey: .completionIssues)
-        replayActions = try container.decode([FlowRunSuggestedAction].self, forKey: .replayActions)
     }
 }

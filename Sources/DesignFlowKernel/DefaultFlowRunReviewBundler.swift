@@ -5,7 +5,7 @@ private struct RetainedHistoryReviewSignal {
     var artifactPaths: Set<String> = []
     var diagnosticCodes: Set<String> = []
     var needsReview = false
-    var needsRepair = false
+    var hasFailure = false
 }
 
 public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
@@ -61,10 +61,6 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             runGuardVerdict: runGuardVerdict,
             crossArtifactEvaluation: crossArtifactEvaluation
         )
-        summary.nextActions = mergedNextActions(
-            summary.nextActions,
-            try planningNextActions(from: items, runID: ledger.runID)
-        )
         let decisionActions = try reviewDecisionActions(from: ledger.actions)
         return FlowRunReviewBundle(
             runID: ledger.runID,
@@ -86,137 +82,9 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         )
     }
 
-    private func mergedNextActions(
-        _ existing: [FlowRunNextAction],
-        _ additional: [FlowRunNextAction]
-    ) -> [FlowRunNextAction] {
-        var seen: Set<String> = []
-        return (existing + additional).filter { action in
-            seen.insert("\(action.kind):\(action.actionID)").inserted
-        }
-    }
-
     private func isRunSemanticAction(_ action: FlowRunActionRecord) -> Bool {
         !action.actionKind.hasPrefix("review.")
             && !action.actionKind.hasPrefix("release.")
-    }
-
-    private func planningNextActions(
-        from items: [FlowRunReviewItem],
-        runID: String
-    ) throws -> [FlowRunNextAction] {
-        try items.compactMap { item in
-            guard item.kind == .planningCorrectness || item.itemID == "planning-rejected-feedback" else {
-                return nil
-            }
-            let actionID = item.nextActionID ?? item.itemID
-            let kind: String
-            switch item.itemID {
-            case "planning-problem-translation-audit-blocking":
-                kind = "repairProblemTranslationAudit"
-            case "planning-problem-translation-audit-unreadable":
-                kind = "auditProblemTranslation"
-            case "planning-rejected-feedback":
-                kind = "regenerateCandidatePlanWithFeedback"
-            default:
-                switch item.status {
-                case .needsRepair:
-                    kind = "repairPlanningCorrectness"
-                case .needsReview:
-                    kind = "verifyPlanningCorrectness"
-                case .informational, .readyToResume, .closed:
-                    kind = "reviewPlanningCorrectness"
-                }
-            }
-            return FlowRunNextAction(
-                actionID: actionID,
-                kind: kind,
-                stageID: item.stageID,
-                severity: item.severity,
-                reason: item.reason,
-                diagnosticCodes: item.diagnosticCodes,
-                suggestedActions: try suggestedActions(
-                    for: item,
-                    actionID: actionID,
-                    runID: runID
-                )
-            )
-        }
-    }
-
-    private func suggestedActions(
-        for item: FlowRunReviewItem,
-        actionID: String,
-        runID: String
-    ) throws -> [FlowRunSuggestedAction] {
-        if item.itemID == "planning-rejected-feedback" {
-            return [
-                flowAction(
-                    id: "generate-candidate-plan.with-rejected-feedback",
-                    readiness: .ready,
-                    operation: .generateCandidatePlan(
-                        rejectedPlansArtifactID: "planning-rejected-plans"
-                    ),
-                    runID: runID,
-                    reason: "Regenerate the candidate plan using recorded rejected-plan feedback."
-                ),
-            ]
-        }
-        switch actionID {
-        case "audit-problem-translation", "regenerate-problem-translation-audit":
-            return [
-                flowAction(
-                    id: "audit-problem-translation",
-                    readiness: .ready,
-                    operation: .auditProblemTranslation,
-                    runID: runID,
-                    reason: "Audit planning problem translation coverage."
-                ),
-            ]
-        case "validate-planning-problem":
-            return [flowAction(id: "validate-planning-problem", readiness: .ready, operation: .validatePlanningProblem, runID: runID, reason: "Validate the planning problem.")]
-        case "generate-candidate-plan":
-            return [flowAction(id: "generate-candidate-plan", readiness: .ready, operation: .generateCandidatePlan(rejectedPlansArtifactID: nil), runID: runID, reason: "Generate a candidate plan.")]
-        case "execute-candidate-plan":
-            return [flowAction(id: "execute-candidate-plan", readiness: .requiresInput, operation: .executeCandidatePlan, runID: runID, reason: "Attach the exact database-bound candidate plan, runtime configuration, and edit scope before execution.")]
-        case "verify-candidate-plan":
-            return [flowAction(id: "verify-candidate-plan", readiness: .requiresInput, operation: .verifyCandidatePlan(scope: .preExecution), runID: runID, reason: "Attach an exact typed verification dispatch request and runtime configuration before verification.")]
-        case "verify-candidate-plan:post-execution":
-            return [flowAction(id: "verify-candidate-plan.post-execution", readiness: .requiresInput, operation: .verifyCandidatePlan(scope: .postExecution), runID: runID, reason: "Attach exact candidate evidence, a typed verification dispatch request, and runtime configuration before post-execution verification.")]
-        case "generate-parameter-candidates":
-            return [flowAction(id: "generate-parameter-candidates", readiness: .ready, operation: .generateParameterCandidates, runID: runID, reason: "Generate parameter candidates.")]
-        case "synthesize-parameter-candidate-plan":
-            return [flowAction(id: "synthesize-parameter-candidate-plan", readiness: .ready, operation: .synthesizeParameterCandidatePlan, runID: runID, reason: "Synthesize the selected parameter candidate.")]
-        case "run-numeric-repair-loop":
-            return [flowAction(id: "run-numeric-repair-loop", readiness: .requiresInput, operation: .runNumericRepairLoop, runID: runID, reason: "Attach the exact database host, edit context, runtime configuration, and source netlist before running numeric repair.")]
-        case "repair-planning-problem-goals", "add-objective-goal-atoms":
-            return [flowAction(id: "validate-planning-problem.after-goal-edit", readiness: .requiresInput, operation: .validatePlanningProblem, runID: runID, reason: "Edit goal atoms before validating the repaired planning problem.")]
-        case "repair-problem-translation-audit", "attach-objective-source-ref", "attach-constraint-source-ref", "attach-action-source-objective", "attach-goal-atom-source-objective", "map-source-ref-to-objective-or-constraint", "regenerate-planning-problem":
-            return [flowAction(id: "audit-problem-translation.after-translation-repair", readiness: .requiresInput, operation: .auditProblemTranslation, runID: runID, reason: "Repair translation provenance before rerunning the audit.")]
-        case "add-verification-gates":
-            return [flowAction(id: "verify-candidate-plan.post-execution.after-gate-edit", readiness: .requiresInput, operation: .verifyCandidatePlan(scope: .postExecution), runID: runID, reason: "Add verification gates before rerunning post-execution verification.")]
-        default:
-            guard actionID.hasPrefix("repair-verification-gate:") else {
-                return []
-            }
-            return [flowAction(id: "verify-candidate-plan.post-execution.after-gate-repair", readiness: .requiresInput, operation: .verifyCandidatePlan(scope: .postExecution), runID: runID, reason: "Repair verification evidence before rerunning post-execution verification.")]
-        }
-    }
-
-    private func flowAction(
-        id: String,
-        readiness: FlowRunSuggestedActionReadiness,
-        operation: FlowRunSuggestedOperation,
-        runID: String,
-        reason: String
-    ) -> FlowRunSuggestedAction {
-        FlowRunSuggestedAction(
-            id: id,
-            readiness: readiness,
-            operation: operation,
-            runID: runID,
-            reason: reason
-        )
     }
 
     private func reviewArtifacts(
@@ -520,9 +388,6 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         if artifact.binding.kind == .waveform || artifact.binding.availabilityDescription.contains("/waveform") {
             return "waveform"
         }
-        if artifact.purpose.rawValue.hasPrefix("planning-") || artifact.binding.availabilityDescription.contains("/planning/") {
-            return "planning"
-        }
         if artifact.purpose == .approval || artifact.binding.availabilityDescription.contains("/approvals/") {
             return "approval"
         }
@@ -608,38 +473,12 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         if let role = retainedHistoryReviewRole(for: binding) {
             return role
         }
-        if binding.logicalID.hasSuffix("-edited-netlist") {
-            return .planningEditedNetlist
-        }
-        if binding.logicalID.hasSuffix("-netlist-parameter-edit-report") {
-            return .planningNetlistParameterEditReport
-        }
         if binding.logicalID.hasSuffix("-attempts") {
             return .stageAttempts
         }
         switch binding.logicalID {
         case "post-layout-comparison":
             return .postLayoutComparison
-        case "planning-action-domain-snapshot":
-            return .planningActionDomain
-        case "planning-problem":
-            return .planningProblem
-        case "planning-problem-translation-audit":
-            return .planningProblemTranslationAudit
-        case "planning-candidate-plan":
-            return .planningCandidatePlan
-        case "planning-symbolic-planner-trace":
-            return .planningSymbolicPlannerTrace
-        case "planning-parameter-candidates":
-            return .planningParameterCandidates
-        case "planning-parameter-candidate-search-trace":
-            return .planningParameterCandidateSearchTrace
-        case "planning-parameter-candidate-selection-trace":
-            return .planningParameterCandidateSelectionTrace
-        case "planning-plan-verification":
-            return .planningPlanVerification
-        case "planning-rejected-plans":
-            return .planningRejectedPlans
         case "flow-toolchain-profile":
             return .toolchainProfile
         case "review-stage-artifact-ladder":
@@ -681,14 +520,13 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         if let diff = ledger.designDiff, diff.reviewState == .proposed {
             items.append(
                 FlowRunReviewItem(
-                    itemID: "review-design-diff",
+                    itemID: "design-diff-proposed",
                     kind: .designDiff,
                     status: .needsReview,
                     severity: .warning,
-                    title: "Review proposed design diff",
+                    title: "Design diff proposed",
                     reason: "A proposed design diff is waiting for human or policy review.",
-                    artifactPaths: runArtifactPaths.filter { $0.hasSuffix("design-diff.json") },
-                    nextActionID: "review-design-diff"
+                    artifactPaths: runArtifactPaths.filter { $0.hasSuffix("design-diff.json") }
                 )
             )
         }
@@ -696,14 +534,13 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         if let cancellation = ledger.cancellationRequest {
             items.append(
                 FlowRunReviewItem(
-                    itemID: "review-cancellation-request",
+                    itemID: "cancellation-requested",
                     kind: .cancellation,
                     status: summary.status == .cancelled ? .informational : .needsReview,
                     severity: summary.status == .cancelled ? .info : .warning,
-                    title: "Review cancellation request",
+                    title: "Cancellation requested",
                     reason: "Cancellation requested by \(cancellation.requestedBy): \(cancellation.reason)",
-                    artifactPaths: runArtifactPaths.filter { $0.hasSuffix(FlowRunProgressStore.cancellationRelativePath) },
-                    nextActionID: "review-cancellation-request"
+                    artifactPaths: runArtifactPaths.filter { $0.hasSuffix(FlowRunProgressStore.cancellationRelativePath) }
                 )
             )
         }
@@ -719,13 +556,12 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
                     FlowRunReviewItem(
                         itemID: stageScopedID(stage.stageID, "artifact-integrity"),
                         kind: .artifactIntegrity,
-                        status: .needsRepair,
+                        status: .failed,
                         stageID: stage.stageID,
                         severity: hasError ? .error : .warning,
-                        title: "Repair artifact integrity",
+                        title: "Artifact integrity not verified",
                         reason: "One or more stage artifacts could not be verified against the recorded run ledger.",
-                        artifactPaths: artifactIntegrityIssues.map { $0.binding.availabilityDescription }.sorted(),
-                        nextActionID: stageScopedID(stage.stageID, "repair-artifact-integrity")
+                        artifactPaths: artifactIntegrityIssues.map { $0.binding.availabilityDescription }.sorted()
                     )
                 )
             }
@@ -733,16 +569,15 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             for gate in stage.gates where isArtifactCoverageGate(gate) {
                 items.append(
                     FlowRunReviewItem(
-                        itemID: stageScopedID(stage.stageID, "repair-\(gate.gateID)"),
+                        itemID: stageScopedID(stage.stageID, "artifact-coverage-\(gate.gateID)"),
                         kind: .artifactCoverage,
-                        status: .needsRepair,
+                        status: .failed,
                         stageID: stage.stageID,
                         severity: severity(for: gate),
-                        title: "Repair artifact coverage",
+                        title: "Artifact coverage inconsistent",
                         reason: "The \(gate.gateID) gate reported that domain artifact manifests and flow ledger artifacts do not agree.",
                         diagnosticCodes: gate.diagnostics.map(\.code),
-                        artifactPaths: stageArtifactPaths,
-                        nextActionID: stageScopedID(stage.stageID, "repair-\(gate.gateID)")
+                        artifactPaths: stageArtifactPaths
                     )
                 )
             }
@@ -752,24 +587,21 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
                 items.append(
                     FlowRunReviewItem(
                         itemID: approval == nil
-                            ? stageScopedID(stage.stageID, "decide-approval")
-                            : stageScopedID(stage.stageID, "resume-run"),
+                            ? stageScopedID(stage.stageID, "approval-pending")
+                            : stageScopedID(stage.stageID, "approval-recorded"),
                         kind: .approvalGate,
                         status: approval == nil ? .needsReview : .readyToResume,
                         stageID: stage.stageID,
                         severity: approval == nil ? .warning : .info,
-                        title: approval == nil ? "Decide approval gate" : "Resume after recorded approval decision",
+                        title: approval == nil ? "Approval pending" : "Approval decision recorded",
                         reason: approval == nil
                             ? "The stage is waiting for a review decision."
-                            : "A review decision is recorded; resume the run to apply the approval gate.",
+                            : "A review decision is recorded and the approval gate has not been evaluated with it.",
                         diagnosticCodes: gate.diagnostics.map(\.code),
                         artifactPaths: stageArtifactPaths + approvalArtifactPaths(
                             runID: ledger.runID,
                             approval: approval
-                        ),
-                        nextActionID: approval == nil
-                            ? stageScopedID(stage.stageID, "decide-approval")
-                            : stageScopedID(stage.stageID, "resume-run")
+                        )
                     )
                 )
             }
@@ -777,16 +609,15 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             if stage.gates.contains(where: { $0.gateID == "tool-trust" && $0.status == .failed }) {
                 items.append(
                     FlowRunReviewItem(
-                        itemID: stageScopedID(stage.stageID, "repair-toolchain"),
+                        itemID: stageScopedID(stage.stageID, "tool-trust-failed"),
                         kind: .toolTrust,
-                        status: .needsRepair,
+                        status: .failed,
                         stageID: stage.stageID,
                         severity: .error,
-                        title: "Repair tool trust gate",
+                        title: "Tool trust gate failed",
                         reason: "The selected tool did not satisfy the trust gate.",
                         diagnosticCodes: diagnosticCodes(from: stage),
-                        artifactPaths: stageArtifactPaths,
-                        nextActionID: stageScopedID(stage.stageID, "repair-toolchain")
+                        artifactPaths: stageArtifactPaths
                     )
                 )
             }
@@ -795,32 +626,30 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             case .failed:
                 items.append(
                     FlowRunReviewItem(
-                        itemID: stageScopedID(stage.stageID, "inspect-failure"),
+                        itemID: stageScopedID(stage.stageID, "stage-failed"),
                         kind: .stageFailure,
-                        status: .needsRepair,
+                        status: .failed,
                         stageID: stage.stageID,
                         severity: .error,
-                        title: "Inspect failed stage",
-                        reason: "The stage failed and needs diagnostic review before retry.",
+                        title: "Stage failed",
+                        reason: "The stage failed.",
                         diagnosticCodes: diagnosticCodes(from: stage),
-                        artifactPaths: stageArtifactPaths,
-                        nextActionID: stageScopedID(stage.stageID, "inspect-failure")
+                        artifactPaths: stageArtifactPaths
                     )
                 )
             case .blocked:
                 if !items.contains(where: { $0.stageID == stage.stageID }) {
                     items.append(
                         FlowRunReviewItem(
-                            itemID: stageScopedID(stage.stageID, "resolve-blocker"),
+                            itemID: stageScopedID(stage.stageID, "stage-blocked"),
                             kind: .stageBlocker,
                             status: .needsReview,
                             stageID: stage.stageID,
                             severity: .warning,
-                            title: "Resolve blocked stage",
-                            reason: "The stage is blocked and needs a concrete unblock action before retry.",
+                            title: "Stage blocked",
+                            reason: "The stage is blocked.",
                             diagnosticCodes: diagnosticCodes(from: stage),
-                            artifactPaths: stageArtifactPaths,
-                            nextActionID: stageScopedID(stage.stageID, "resolve-blocker")
+                            artifactPaths: stageArtifactPaths
                         )
                     )
                 }
@@ -829,13 +658,13 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
                 if !warningCodes.isEmpty {
                     items.append(
                         FlowRunReviewItem(
-                            itemID: stageScopedID(stage.stageID, "review-warnings"),
+                            itemID: stageScopedID(stage.stageID, "stage-warnings"),
                             kind: .diagnosticReview,
                             status: .informational,
                             stageID: stage.stageID,
                             severity: .warning,
-                            title: "Review stage warnings",
-                            reason: "The stage succeeded with warnings that may affect the next design iteration.",
+                            title: "Stage warnings",
+                            reason: "The stage succeeded with warnings.",
                             diagnosticCodes: warningCodes,
                             artifactPaths: stageArtifactPaths
                         )
@@ -845,15 +674,6 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
                 break
             }
         }
-        items.append(contentsOf: planningCorrectnessReviewItems(
-            from: artifacts,
-            contentsByPath: contentsByPath
-        ))
-        items.append(contentsOf: problemTranslationAuditReviewItems(
-            from: artifacts,
-            contentsByPath: contentsByPath
-        ))
-        items.append(contentsOf: planningFeedbackReviewItems(from: artifacts))
         items.append(contentsOf: retainedHistoryReviewItems(
             from: artifacts,
             contentsByPath: contentsByPath
@@ -864,21 +684,6 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             runGuardVerdict: runGuardVerdict,
             crossArtifactEvaluation: crossArtifactEvaluation
         ))
-
-        if items.isEmpty, summary.status == .succeeded {
-            items.append(
-                FlowRunReviewItem(
-                    itemID: "archive-or-continue",
-                    kind: .archiveOrContinue,
-                    status: .informational,
-                    severity: .info,
-                    title: "Archive or continue",
-                    reason: "The run succeeded; archive the artifacts or start the next design iteration.",
-                    artifactPaths: artifacts.map { $0.binding.availabilityDescription }.sorted(),
-                    nextActionID: "archive-or-continue"
-                )
-            )
-        }
 
         return items.sorted { left, right in
             if left.severity != right.severity {
@@ -951,15 +756,14 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             let status = reviewStatus(for: runGuardVerdict.status)
             items.append(
                 FlowRunReviewItem(
-                    itemID: "review-run-guard",
+                    itemID: "run-guard",
                     kind: .runGuard,
                     status: status,
                     severity: severity,
-                    title: "Review run guard verdict",
+                    title: "Run guard verdict",
                     reason: runGuardReason(runGuardVerdict),
                     diagnosticCodes: runGuardVerdict.triggeredDetectors.flatMap(\.diagnosticCodes).sorted(),
-                    artifactPaths: loopArtifactPaths,
-                    nextActionID: runGuardVerdict.status == .continue ? nil : "review-run-guard"
+                    artifactPaths: loopArtifactPaths
                 )
             )
         } else if let agentLoopSnapshot {
@@ -971,16 +775,15 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
                 : agentLoopSnapshot.resumeReadiness.status == .ready ? .info : .warning
             items.append(
                 FlowRunReviewItem(
-                    itemID: "review-agent-loop-snapshot",
+                    itemID: "agent-loop-snapshot",
                     kind: .runGuard,
                     status: status,
                     severity: severity,
-                    title: "Review loop snapshot",
+                    title: "Loop snapshot",
                     reason: agentLoopSnapshot.resumeReadiness.reasons.isEmpty
                         ? "Loop snapshot is available for resume and evidence coverage review."
                         : agentLoopSnapshot.resumeReadiness.reasons.joined(separator: " "),
-                    artifactPaths: loopArtifactPaths,
-                    nextActionID: status == .informational ? nil : "review-agent-loop-snapshot"
+                    artifactPaths: loopArtifactPaths
                 )
             )
         }
@@ -990,17 +793,16 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             let status = reviewStatus(for: crossArtifactEvaluation.status)
             items.append(
                 FlowRunReviewItem(
-                    itemID: "review-cross-artifact-evaluation",
+                    itemID: "cross-artifact-evaluation",
                     kind: .crossArtifactEvaluation,
                     status: status,
                     severity: severity,
-                    title: "Review cross-artifact evaluation",
+                    title: "Cross-artifact evaluation",
                     reason: crossArtifactEvaluation.summary.isEmpty
                         ? "Cross-artifact evaluation is available for review."
                         : crossArtifactEvaluation.summary,
                     diagnosticCodes: crossArtifactEvaluation.diagnostics.map(\.code).sorted(),
-                    artifactPaths: crossArtifactPaths,
-                    nextActionID: status == .informational ? nil : "review-cross-artifact-evaluation"
+                    artifactPaths: crossArtifactPaths
                 )
             )
         }
@@ -1025,7 +827,7 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         case .needsHumanReview:
             .needsReview
         case .blocked, .cancelled:
-            .needsRepair
+            .failed
         }
     }
 
@@ -1051,7 +853,7 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         case .needsHumanReview, .inconclusive:
             .needsReview
         case .rejected, .blocked:
-            .needsRepair
+            .failed
         }
     }
 
@@ -1100,31 +902,26 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         }
         let status: FlowRunReviewItemStatus
         let severity: FlowDiagnosticSeverity
-        let nextActionID: String?
-        if signal.needsRepair {
-            status = .needsRepair
+        if signal.hasFailure {
+            status = .failed
             severity = .error
-            nextActionID = "repair-retained-history-evidence"
         } else if signal.needsReview {
             status = .needsReview
             severity = .warning
-            nextActionID = "review-retained-history-evidence"
         } else {
             status = .informational
             severity = .info
-            nextActionID = nil
         }
         return [
             FlowRunReviewItem(
-                itemID: "review-retained-history",
+                itemID: "retained-history",
                 kind: .retainedHistory,
                 status: status,
                 severity: severity,
-                title: "Review retained CI history",
+                title: "Retained CI history",
                 reason: "Retained CI dashboard, history, retention index, workflow report, and release-gate artifacts are available for human and Agent review.",
                 diagnosticCodes: signal.diagnosticCodes.sorted(),
-                artifactPaths: retainedArtifacts.map { $0.binding.availabilityDescription },
-                nextActionID: nextActionID
+                artifactPaths: retainedArtifacts.map { $0.binding.availabilityDescription }
             ),
         ]
     }
@@ -1166,8 +963,8 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         into signal: inout RetainedHistoryReviewSignal
     ) {
         if let status = object["status"] as? String {
-            if retainedHistoryStatusNeedsRepair(status) {
-                signal.needsRepair = true
+            if retainedHistoryStatusIsFailure(status) {
+                signal.hasFailure = true
             } else if retainedHistoryStatusNeedsReview(status) {
                 signal.needsReview = true
             }
@@ -1184,7 +981,7 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             signal.needsReview = true
         }
         if let failures = object["failures"] as? [Any], !failures.isEmpty {
-            signal.needsRepair = true
+            signal.hasFailure = true
         }
         if let requirements = object["requirements"] as? [[String: Any]] {
             collectRetainedHistoryRequirementSignals(from: requirements, into: &signal)
@@ -1198,7 +995,7 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         for requirement in requirements {
             let required = requirement["required"] as? Bool ?? true
             if required, let status = requirement["status"] as? String, status != "passed" {
-                signal.needsRepair = true
+                signal.hasFailure = true
                 if let requirementID = requirement["requirementID"] as? String {
                     signal.diagnosticCodes.insert("release-gate-requirement-blocked:\(requirementID)")
                 }
@@ -1216,14 +1013,14 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
         into signal: inout RetainedHistoryReviewSignal
     ) {
         signal.diagnosticCodes.insert(code)
-        if retainedHistoryCodeNeedsRepair(code) {
-            signal.needsRepair = true
+        if retainedHistoryCodeIsFailure(code) {
+            signal.hasFailure = true
         } else {
             signal.needsReview = true
         }
     }
 
-    private func retainedHistoryStatusNeedsRepair(_ status: String) -> Bool {
+    private func retainedHistoryStatusIsFailure(_ status: String) -> Bool {
         let normalized = status.lowercased()
         return normalized == "failed"
             || normalized == "blocked"
@@ -1242,7 +1039,7 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             || normalized == "incomplete"
     }
 
-    private func retainedHistoryCodeNeedsRepair(_ code: String) -> Bool {
+    private func retainedHistoryCodeIsFailure(_ code: String) -> Bool {
         let normalized = code.lowercased()
         return normalized.contains("stale")
             || normalized.contains("missing")
@@ -1254,177 +1051,6 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             || normalized.contains("not-passed")
             || normalized.contains("too-low")
             || normalized.contains("exceeded")
-    }
-
-    private func planningCorrectnessReviewItems(
-        from artifacts: [FlowRunReviewArtifact],
-        contentsByPath: [String: Data]
-    ) -> [FlowRunReviewItem] {
-        artifacts
-            .filter { $0.purpose == .planningPlanVerification }
-            .flatMap { artifact in
-                planVerificationCorrectnessItems(from: artifact, contentsByPath: contentsByPath)
-            }
-    }
-
-    private func planningFeedbackReviewItems(
-        from artifacts: [FlowRunReviewArtifact]
-    ) -> [FlowRunReviewItem] {
-        guard artifacts.contains(where: { $0.purpose == .planningProblem }),
-              let rejectedPlans = artifacts.first(where: { $0.purpose == .planningRejectedPlans }) else {
-            return []
-        }
-        return [
-            FlowRunReviewItem(
-                itemID: "planning-rejected-feedback",
-                kind: .diagnosticReview,
-                status: .needsReview,
-                severity: .warning,
-                title: "Regenerate candidate plan with feedback",
-                reason: "Rejected planning feedback is available and should be folded into the next candidate-plan ranking.",
-                diagnosticCodes: ["planning-rejected-feedback-available"],
-                artifactPaths: [rejectedPlans.binding.availabilityDescription],
-                nextActionID: "regenerate-candidate-plan-with-feedback"
-            ),
-        ]
-    }
-
-    private func problemTranslationAuditReviewItems(
-        from artifacts: [FlowRunReviewArtifact],
-        contentsByPath: [String: Data]
-    ) -> [FlowRunReviewItem] {
-        artifacts
-            .filter { $0.purpose == .planningProblemTranslationAudit }
-            .compactMap { artifact in
-                problemTranslationAuditReviewItem(from: artifact, contentsByPath: contentsByPath)
-            }
-    }
-
-    private func problemTranslationAuditReviewItem(
-        from artifact: FlowRunReviewArtifact,
-        contentsByPath: [String: Data]
-    ) -> FlowRunReviewItem? {
-        let path = artifact.binding.availabilityDescription
-        do {
-            guard let data = contentsByPath[path] else {
-                throw FlowExecutionError.missingArtifact(path)
-            }
-            let document = try JSONDecoder().decode(FlowRunProblemTranslationAuditDocument.self, from: data)
-            guard document.blocking else {
-                return nil
-            }
-            return FlowRunReviewItem(
-                itemID: "planning-problem-translation-audit-blocking",
-                kind: .planningCorrectness,
-                status: .needsRepair,
-                severity: problemTranslationAuditSeverity(from: document),
-                title: "Repair problem translation audit",
-                reason: document.summary,
-                diagnosticCodes: document.diagnosticCodes,
-                artifactPaths: [path],
-                nextActionID: document.primaryNextAction
-            )
-        } catch {
-            return FlowRunReviewItem(
-                itemID: "planning-problem-translation-audit-unreadable",
-                kind: .planningCorrectness,
-                status: .needsReview,
-                severity: .warning,
-                title: "Review problem translation audit",
-                reason: "The problem translation audit artifact could not be decoded for review.",
-                diagnosticCodes: ["problem-translation-audit-unreadable"],
-                artifactPaths: [path],
-                nextActionID: "regenerate-problem-translation-audit"
-            )
-        }
-    }
-
-    private func problemTranslationAuditSeverity(
-        from document: FlowRunProblemTranslationAuditDocument
-    ) -> FlowDiagnosticSeverity {
-        document.diagnostics.contains { $0.severity == "error" } ? .error : .warning
-    }
-
-    private func planVerificationCorrectnessItems(
-        from artifact: FlowRunReviewArtifact,
-        contentsByPath: [String: Data]
-    ) -> [FlowRunReviewItem] {
-        let path = artifact.binding.availabilityDescription
-        do {
-            guard let data = contentsByPath[path] else {
-                throw FlowExecutionError.missingArtifact(path)
-            }
-            let document = try JSONDecoder().decode(PlanVerificationReviewDocument.self, from: data)
-            return document.correctnessGateResults.compactMap { gate in
-                planningCorrectnessReviewItem(from: gate, artifact: artifact)
-            }
-        } catch {
-            return [
-                FlowRunReviewItem(
-                    itemID: "planning-correctness-unreadable",
-                    kind: .planningCorrectness,
-                    status: .needsReview,
-                    severity: .warning,
-                    title: "Review planning correctness evidence",
-                    reason: "The planning verification artifact could not be decoded for correctness gate review.",
-                    diagnosticCodes: ["planning-correctness-unreadable"],
-                    artifactPaths: [path],
-                    nextActionID: "regenerate-plan-verification"
-                ),
-            ]
-        }
-    }
-
-    private func planningCorrectnessReviewItem(
-        from gate: PlanVerificationCorrectnessGate,
-        artifact: FlowRunReviewArtifact
-    ) -> FlowRunReviewItem? {
-        guard gate.status != "passed" else {
-            return nil
-        }
-        return FlowRunReviewItem(
-            itemID: "planning-correctness-\(gate.gateID)",
-            kind: .planningCorrectness,
-            status: planningCorrectnessReviewStatus(from: gate.status),
-            severity: planningCorrectnessSeverity(from: gate.status),
-            title: planningCorrectnessTitle(for: gate),
-            reason: gate.summary,
-            diagnosticCodes: gate.diagnostics.map(\.code),
-            artifactPaths: [artifact.binding.availabilityDescription],
-            nextActionID: gate.nextActions.first
-        )
-    }
-
-    private func planningCorrectnessReviewStatus(
-        from status: String
-    ) -> FlowRunReviewItemStatus {
-        switch status {
-        case "failed", "blocked":
-            .needsRepair
-        case "pending", "not-evaluated":
-            .needsReview
-        default:
-            .informational
-        }
-    }
-
-    private func planningCorrectnessSeverity(
-        from status: String
-    ) -> FlowDiagnosticSeverity {
-        switch status {
-        case "failed":
-            .error
-        case "blocked", "pending", "not-evaluated":
-            .warning
-        default:
-            .info
-        }
-    }
-
-    private func planningCorrectnessTitle(
-        for gate: PlanVerificationCorrectnessGate
-    ) -> String {
-        "Review planning correctness: \(gate.gateID)"
     }
 
     private func approvalArtifactPaths(
@@ -1665,21 +1291,4 @@ public struct DefaultFlowRunReviewBundler: FlowRunReviewBundling {
             1
         }
     }
-}
-
-private struct PlanVerificationReviewDocument: Decodable {
-    var correctnessGateResults: [PlanVerificationCorrectnessGate]
-}
-
-private struct PlanVerificationCorrectnessGate: Decodable {
-    var gateID: String
-    var status: String
-    var summary: String
-    var diagnostics: [PlanVerificationCorrectnessDiagnostic]
-    var nextActions: [String]
-
-}
-
-private struct PlanVerificationCorrectnessDiagnostic: Decodable {
-    var code: String
 }

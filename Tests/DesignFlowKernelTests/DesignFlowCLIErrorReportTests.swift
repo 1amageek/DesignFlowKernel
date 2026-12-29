@@ -3,16 +3,6 @@ import Foundation
 import Testing
 @testable import DesignFlowKernel
 
-@Test func flowRunNextActionRequiresSuggestedActionsInCurrentSchema() throws {
-    let payload = Data("""
-    {"actionID":"repair","kind":"repair","severity":"error","reason":"Repair is required.","diagnosticCodes":[]}
-    """.utf8)
-
-    #expect(throws: DecodingError.self) {
-        _ = try JSONDecoder().decode(FlowRunNextAction.self, from: payload)
-    }
-}
-
 @Test func flowRunManifestRequiresCanonicalArtifactReferences() throws {
     let payload = Data("""
     {"schemaVersion":1,"runID":"run-1","status":"created","actor":{"kind":"agent","identifier":"agent-1"},"intent":"verify","createdAt":"2026-07-14T00:00:00Z","updatedAt":"2026-07-14T00:00:00Z","revision":0}

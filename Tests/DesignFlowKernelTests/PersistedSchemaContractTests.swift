@@ -15,8 +15,8 @@ struct PersistedSchemaContractTests {
         try expectCurrentSchema(value)
     }
 
-    @Test("schema version 3 records reject missing and unsupported versions")
-    func version3RecordsFailClosed() throws {
+    @Test("current review bundles reject missing and unsupported versions")
+    func reviewBundlesFailClosed() throws {
         let value = FlowRunReviewBundle(
             runID: "run-schema-v2",
             status: .created,

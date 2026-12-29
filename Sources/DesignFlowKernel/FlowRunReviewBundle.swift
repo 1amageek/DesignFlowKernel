@@ -1,7 +1,7 @@
 import Foundation
 
 public struct FlowRunReviewBundle: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public struct CoverageRef: Sendable, Hashable, Codable {
         public var domain: String

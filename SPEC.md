@@ -48,3 +48,43 @@ snapshot and introduces no new state, ordering or storage protocol.
 An absent artifact keeps its requirement-specific missing diagnostic.
 A retained role without an admissible selection reports
 release-envelope-evidence-selection-unresolved.
+
+## Responsibility boundary
+
+The kernel orders stages, evaluates declared gates and records what happened.
+An agent or a person decides what to do next. The governing rule is the workspace
+[responsibility separation](../../AGENTS.md).
+
+```mermaid
+flowchart LR
+  Caller["Agent or person"] -->|"plan, policy, decisions"| Kernel["DesignFlowKernel"]
+  Kernel -->|"stage results, gates, conditions, evidence"| Caller
+```
+
+| Concern | Kernel returns | Kernel must not return |
+|---|---|---|
+| Run state | Stage and gate status, recorded decisions, diagnostics | A next action, command or operation to run |
+| Review item | Condition, status, stage, severity, reason and artifacts | A repair instruction |
+| Run guard | Verdict and triggered detectors with their stages and artifacts | A required or suggested action |
+| Decision packet, artifact ladder, release envelope | Requirements, issues and evidence | Replay instructions |
+| Evaluation feedback | Channel, measured residual, severity and affected artifacts | An edit proposal |
+
+The kernel does not interpret planning, candidate ranking or repair artifacts. A caller
+may retain such a file; the kernel treats it as an ordinary artifact.
+
+Review item status is one of `needsReview`, `readyToResume`, `failed`,
+`informational` and `closed`. A successful run without an open condition has no
+review item.
+
+Every approval states the reviewer kind. No initializer or decoder supplies one.
+
+| Acceptance | Evidence |
+|---|---|
+| Encoded summary, review bundle, guard verdict, packet, ladder and envelope contain no action, command or planning key | [FlowResponsibilityBoundaryTests](Tests/DesignFlowKernelTests/FlowResponsibilityBoundaryTests.swift) |
+| Each failed, blocked, untrusted, unverified and approval-pending stage keeps one identifiable condition | [FlowRunReviewBundleTests](Tests/DesignFlowKernelTests/FlowRunReviewBundleTests.swift) |
+| A pending approval names its stage in the guard detector, separate from diagnostic codes | FlowResponsibilityBoundaryTests |
+| A persisted document of an earlier schema version is rejected | FlowResponsibilityBoundaryTests |
+
+Schema versions: run ledger 5, ledger summary 4, review bundle 4, decision packet 4,
+packet validation 3, artifact ladder 3, guard verdict 3, release envelope 3,
+evaluation result 2, cross-artifact evaluation 2. Earlier versions are not migrated.

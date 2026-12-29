@@ -182,7 +182,7 @@ struct FlowRunLoopGuardTests {
         #expect(fileExists(".xcircuite/runs/\(runID)/reports/cross-artifact-evaluation.json", in: root))
         #expect(bundle.runGuardVerdict != nil)
         #expect(bundle.crossArtifactEvaluation?.status == .rejected)
-        #expect(bundle.reviewItems.contains { $0.kind == .crossArtifactEvaluation && $0.status == .needsRepair })
+        #expect(bundle.reviewItems.contains { $0.kind == .crossArtifactEvaluation && $0.status == .failed })
         #expect(bundle.artifacts.contains { $0.binding.logicalID == "cross-artifact-evaluation" })
     }
 

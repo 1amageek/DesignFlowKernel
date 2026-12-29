@@ -24,7 +24,7 @@ struct FlowRejectedApprovalRevisionTests {
         let original = try #require(first.stages.first)
         let recorder = await makeTestApprovalRecorder(projectRoot: root)
         let rejection = try await recorder.recordApproval(FlowGateApprovalRequest(workspaceID: workspace,
-            runID: request.runID, stageID: "review", verdict: .rejected, reviewer: "reviewer", note: "Needs another review."))
+            runID: request.runID, stageID: "review", verdict: .rejected, reviewer: "reviewer", reviewerKind: .human, note: "Needs another review."))
         let rejectedLedger = try await store.loadRunLedger(runID: request.runID)
         let oldAction = try #require(rejectedLedger.actions.last { $0.actionKind == FlowRunReviewDecisionKind.approval.rawValue })
         let oldBinding = try #require(rejectedLedger.artifacts.first { oldAction.outputs.contains($0.reference) })
@@ -41,7 +41,7 @@ struct FlowRejectedApprovalRevisionTests {
         #expect(afterRefusal.artifacts.contains(oldBinding))
         #expect(try await store.loadArtifactContent(for: oldBinding) == oldBytes)
         let revised = try await recorder.recordApproval(FlowGateApprovalRequest(workspaceID: workspace,
-            runID: request.runID, stageID: "review", verdict: verdict, reviewer: "reviewer",
+            runID: request.runID, stageID: "review", verdict: verdict, reviewer: "reviewer", reviewerKind: .human,
             note: "Same immutable candidate reviewed again."))
         #expect(revised.approval.evidence == rejection.approval.evidence)
         let result = try await makeTestRunResumer(projectRoot: root).resumeRun(
@@ -73,7 +73,7 @@ struct FlowRejectedApprovalRevisionTests {
             toolRegistry: ToolRegistry(), healthResults: [:], executors: [executor])
         let result = try await makeTestApprovalRecorder(projectRoot: root).recordApproval(
             FlowGateApprovalRequest(workspaceID: workspace, runID: "revision-refusal", stageID: "review",
-                verdict: .rejected, reviewer: "reviewer"))
+                verdict: .rejected, reviewer: "reviewer", reviewerKind: .human))
         var previous = result.approval
         var approval = previous
         approval.verdict = .approved
@@ -130,7 +130,7 @@ struct FlowRejectedApprovalRevisionTests {
             toolRegistry: ToolRegistry(), healthResults: [:], executors: [executor])
         let recorder = await makeTestApprovalRecorder(projectRoot: root)
         _ = try await recorder.recordApproval(FlowGateApprovalRequest(workspaceID: workspace,
-            runID: "review-race", stageID: "review", verdict: .rejected, reviewer: "first-reviewer"))
+            runID: "review-race", stageID: "review", verdict: .rejected, reviewer: "first-reviewer", reviewerKind: .human))
         let original = try await store.loadRunLedger(runID: "review-race")
         let outcomes = await withTaskGroup(of: Result<FlowGateApprovalResult, any Error>.self) { group in
             for index in 0..<2 {
@@ -138,7 +138,7 @@ struct FlowRejectedApprovalRevisionTests {
                     do {
                         return .success(try await recorder.recordApproval(FlowGateApprovalRequest(
                             workspaceID: workspace, runID: "review-race", stageID: "review",
-                            verdict: .approved, reviewer: "reviewer-\(index)")))
+                            verdict: .approved, reviewer: "reviewer-\(index)", reviewerKind: .human)))
                     } catch { return .failure(error) }
                 }
             }

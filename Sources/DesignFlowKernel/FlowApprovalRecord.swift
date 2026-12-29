@@ -22,7 +22,7 @@ public struct FlowApprovalRecord: Sendable, Hashable, Codable {
         stageID: String,
         verdict: Verdict,
         reviewer: String,
-        reviewerKind: FlowRunActor.Kind = .human,
+        reviewerKind: FlowRunActor.Kind,
         note: String = "",
         createdAt: Date = Date(),
         evidence: FlowApprovalEvidenceBinding

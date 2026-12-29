@@ -7,7 +7,7 @@ public struct FlowRunDecisionPacketValidationResult: Sendable, Hashable, Codable
         case blocked
     }
 
-    @FlowSchemaVersion2 public var schemaVersion: Int
+    @FlowSchemaVersion3 public var schemaVersion: Int
     public var runID: String
     public var packetPath: String
     public var validationArtifactPath: String?
@@ -20,11 +20,10 @@ public struct FlowRunDecisionPacketValidationResult: Sendable, Hashable, Codable
     public var invalidRequiredArtifactCount: Int
     public var unresolvedReviewItemCount: Int
     public var completionIssueCount: Int
-    public var replayActionCount: Int
     public var diagnostics: [FlowDiagnostic]
 
     public init(
-        schemaVersion: Int = 2,
+        schemaVersion: Int = 3,
         runID: String,
         packetPath: String,
         validationArtifactPath: String? = nil,
@@ -37,7 +36,6 @@ public struct FlowRunDecisionPacketValidationResult: Sendable, Hashable, Codable
         invalidRequiredArtifactCount: Int = 0,
         unresolvedReviewItemCount: Int = 0,
         completionIssueCount: Int = 0,
-        replayActionCount: Int = 0,
         diagnostics: [FlowDiagnostic] = []
     ) {
         self.schemaVersion = schemaVersion
@@ -53,7 +51,6 @@ public struct FlowRunDecisionPacketValidationResult: Sendable, Hashable, Codable
         self.invalidRequiredArtifactCount = invalidRequiredArtifactCount
         self.unresolvedReviewItemCount = unresolvedReviewItemCount
         self.completionIssueCount = completionIssueCount
-        self.replayActionCount = replayActionCount
         self.diagnostics = diagnostics
     }
 }

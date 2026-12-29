@@ -235,9 +235,6 @@ extension FlowRunLedgerSummaryTests {
     #expect(reviewStage.reviewItems.contains {
         $0.kind == .approvalGate && $0.status == .needsReview
     })
-    #expect(result.ladder.replayActions.contains {
-        $0.operation == .buildStageArtifactLadder && $0.readiness == .ready && $0.runID == runID
-    })
 
     let stored = try await TestFlowInfrastructure.bound(to: root).readJSON(
         FlowRunStageArtifactLadder.self,
@@ -320,9 +317,6 @@ extension FlowRunLedgerSummaryTests {
     #expect(result.ladder.stages.first?.artifacts.contains {
         $0.domain == "drc" && $0.role == "stage-summary"
     } == true)
-    #expect(result.ladder.replayActions.contains {
-        $0.operation == .reviewRun
-    })
 }
 
 @Test func stageArtifactLadderBlocksUnsafeStageIdentifierAndSuppressesHandoffRefs() async throws {

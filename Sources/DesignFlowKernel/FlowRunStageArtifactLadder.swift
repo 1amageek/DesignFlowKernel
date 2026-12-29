@@ -2,7 +2,7 @@ import Foundation
 import CircuiteFoundation
 
 public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public enum Readiness: String, Sendable, Hashable, Codable {
         case ready
@@ -224,7 +224,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
         public var retryRefs: [RetryRef]?
         public var attempts: [FlowStageAttemptRecord]
         public var reviewItems: [FlowRunReviewItem]
-        public var nextActions: [FlowRunNextAction]
 
         public init(
             index: Int,
@@ -243,8 +242,7 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
             handoffRefs: [HandoffRef]? = nil,
             retryRefs: [RetryRef]? = nil,
             attempts: [FlowStageAttemptRecord] = [],
-            reviewItems: [FlowRunReviewItem] = [],
-            nextActions: [FlowRunNextAction] = []
+            reviewItems: [FlowRunReviewItem] = []
         ) {
             self.index = index
             self.stageID = stageID
@@ -263,7 +261,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
             self.retryRefs = retryRefs
             self.attempts = attempts
             self.reviewItems = reviewItems
-            self.nextActions = nextActions
         }
 
     }
@@ -276,8 +273,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
     public var runArtifacts: [Artifact]
     public var stages: [Stage]
     public var runReviewItems: [FlowRunReviewItem]
-    public var nextActions: [FlowRunNextAction]
-    public var replayActions: [FlowRunSuggestedAction]
     public var signoffManifestCoverage: SignoffManifestCoverage?
 
     public init(
@@ -288,8 +283,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
         runArtifacts: [Artifact] = [],
         stages: [Stage] = [],
         runReviewItems: [FlowRunReviewItem] = [],
-        nextActions: [FlowRunNextAction] = [],
-        replayActions: [FlowRunSuggestedAction] = [],
         signoffManifestCoverage: SignoffManifestCoverage? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
@@ -300,8 +293,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
         self.runArtifacts = runArtifacts
         self.stages = stages
         self.runReviewItems = runReviewItems
-        self.nextActions = nextActions
-        self.replayActions = replayActions
         self.signoffManifestCoverage = signoffManifestCoverage
     }
 
@@ -314,8 +305,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
         case runArtifacts
         case stages
         case runReviewItems
-        case nextActions
-        case replayActions
         case signoffManifestCoverage
     }
 
@@ -336,8 +325,6 @@ public struct FlowRunStageArtifactLadder: Sendable, Hashable, Codable {
         runArtifacts = try container.decode([Artifact].self, forKey: .runArtifacts)
         stages = try container.decode([Stage].self, forKey: .stages)
         runReviewItems = try container.decode([FlowRunReviewItem].self, forKey: .runReviewItems)
-        nextActions = try container.decode([FlowRunNextAction].self, forKey: .nextActions)
-        replayActions = try container.decode([FlowRunSuggestedAction].self, forKey: .replayActions)
         signoffManifestCoverage = try container.decodeIfPresent(
             SignoffManifestCoverage.self,
             forKey: .signoffManifestCoverage

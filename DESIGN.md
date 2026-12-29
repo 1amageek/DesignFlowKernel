@@ -104,7 +104,7 @@ regenerates the active projection and updates ledger/manifest in the same commit
 it does not normalize or replace the stage result during decision recording.
 General save and first append cannot perform this migration. Missing, corrupt,
 stale, racing or changed-candidate evidence refuses before partial publication.
-Schema 4, approval record fields and CLI request schema remain unchanged.
+Decision revision changes no ledger or approval record field.
 
 [Decision revision tests](Tests/DesignFlowKernelTests/FlowRejectedApprovalRevisionTests.swift)
 own reject/resume/revise/resume behavior, original artifact retention and validator
@@ -138,6 +138,10 @@ DesignFlowKernel coordinates a semiconductor design flow. It does not
 implement domain algorithms and it does not become a project model. Domain
 engines remain independently executable and are supplied through
 `FlowStageExecutor`.
+
+Plans, repairs and the choice of the next operation belong to the caller. Review,
+guard, ladder, packet and release documents state conditions and evidence only, as
+required by the [responsibility boundary](SPEC.md#responsibility-boundary).
 
 ```mermaid
 flowchart TD
@@ -202,6 +206,8 @@ flowchart TD
 - No universal result envelope is introduced.
 - No project lifecycle or UI state is moved into Foundation.
 - No domain-specific artifact formats are interpreted by the kernel.
+- No next, suggested, required or replay action is derived from a run.
+- No planning, candidate-ranking or repair artifact has a kernel-defined role.
 - Concrete Xcircuite workspace storage is not part of the kernel contract.
 
 ## Artifact materialization aliases

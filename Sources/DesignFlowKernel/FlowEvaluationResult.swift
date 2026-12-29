@@ -1,7 +1,7 @@
 import Foundation
 
 public struct FlowEvaluationResult: Sendable, Hashable, Codable {
-    @FlowSchemaVersion1 public var schemaVersion: Int
+    @FlowSchemaVersion2 public var schemaVersion: Int
     public var evaluationID: String
     public var specID: String
     public var status: FlowEvaluationStatus
@@ -13,7 +13,7 @@ public struct FlowEvaluationResult: Sendable, Hashable, Codable {
     public var summary: String
 
     public init(
-        schemaVersion: Int = 1,
+        schemaVersion: Int = 2,
         evaluationID: String,
         specID: String,
         status: FlowEvaluationStatus,

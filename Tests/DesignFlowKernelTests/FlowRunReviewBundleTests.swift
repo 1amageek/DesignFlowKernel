@@ -106,10 +106,9 @@ extension FlowRunLedgerSummaryTests {
         workspaceID: try testWorkspaceID(for: root)
     )
 
-    #expect(bundle.schemaVersion == 3)
+    #expect(bundle.schemaVersion == 4)
     #expect(bundle.runID == "run-1")
     #expect(bundle.status == .blocked)
-    #expect(bundle.summary.nextActions.map(\.kind).contains("reviewDesignDiff"))
     #expect(bundle.reviewItems.contains {
         $0.kind == .designDiff
             && $0.status == .needsReview
@@ -148,12 +147,12 @@ extension FlowRunLedgerSummaryTests {
     #expect(bundle.coverageRefs?.contains {
         $0.domain == "diff"
             && $0.path == reviewAvailabilityPath(".xcircuite/runs/run-1/design-diff.json")
-            && $0.reviewItemIDs == ["review-design-diff"]
+            && $0.reviewItemIDs == ["design-diff-proposed"]
     } == true)
     #expect(bundle.coverageRefs?.contains {
         $0.domain == "drc"
             && $0.path == reviewAvailabilityPath(summaryPath)
-            && $0.reviewItemIDs.contains("001-drc-decide-approval")
+            && $0.reviewItemIDs.contains("001-drc-approval-pending")
     } == true)
     #expect(bundle.coverageRefs?.contains {
         $0.domain == "integrity"
@@ -162,345 +161,39 @@ extension FlowRunLedgerSummaryTests {
     } == true)
 }
 
-@Test func reviewBundlerIncludesRunManifestPlanningArtifacts() async throws {
-    let root = try makeTemporaryRoot("agent-review-planning-artifact")
+@Test func reviewBundlerTreatsCallerPlanningFilesAsOrdinaryArtifacts() async throws {
+    let root = try makeTemporaryRoot("agent-review-caller-file")
     defer { removeTemporaryRoot(root) }
-    let planningPath = ".xcircuite/runs/run-1/planning/action-domain-snapshot.json"
-    let planningPayload = Data(#"{"schemaVersion":1,"domains":[]}"#.utf8)
-    let problemPath = ".xcircuite/runs/run-1/planning/problem.json"
-    let problemPayload = Data(#"{"schemaVersion":1,"problemID":"problem-1"}"#.utf8)
-    let problemTranslationAuditPath = ".xcircuite/runs/run-1/planning/problem-translation-audit.json"
-    let problemTranslationAuditPayload = Data(#"{"schemaVersion":1,"status":"passed","problemID":"problem-1","blocking":false,"diagnostics":[],"nextActions":[]}"#.utf8)
-    let candidatePlanPath = ".xcircuite/runs/run-1/planning/candidate-plan.json"
-    let candidatePlanPayload = Data(#"{"schemaVersion":1,"planID":"plan-1"}"#.utf8)
-    let symbolicPlannerTracePath = ".xcircuite/runs/run-1/planning/symbolic-planner-trace.json"
-    let symbolicPlannerTracePayload = Data(#"{"schemaVersion":1,"generatedPlanID":"plan-1"}"#.utf8)
-    let parameterCandidatesPath = ".xcircuite/runs/run-1/planning/parameter-candidates.jsonl"
-    let parameterCandidatesPayload = Data(#"{"schemaVersion":1,"candidateID":"candidate-1"}"#.utf8)
-    let searchTracePath = ".xcircuite/runs/run-1/planning/parameter-candidate-search-trace.json"
-    let searchTracePayload = Data(#"{"schemaVersion":1,"strategy":"adaptive-bounded-refinement"}"#.utf8)
-    let selectionTracePath = ".xcircuite/runs/run-1/planning/parameter-candidate-selection-trace.json"
-    let selectionTracePayload = Data(#"{"schemaVersion":1,"selectedCandidateID":"candidate-1"}"#.utf8)
-    let planVerificationPath = ".xcircuite/runs/run-1/planning/plan-verification.json"
-    let planVerificationPayload = Data("""
-    {"schemaVersion":1,"planID":"plan-1","accepted":false,"correctnessGateResults":[{"gateID":"action-domain-binding","status":"passed","summary":"Candidate steps bind to declared action-domain operations.","diagnostics":[],"nextActions":[]},{"gateID":"problem-translation-audit","status":"blocked","summary":"Planning problem translation audit must run before planner execution.","diagnostics":[{"code":"problem-translation-audit-required"}],"nextActions":["audit-problem-translation"]},{"gateID":"post-execution-signoff","status":"pending","summary":"Post-execution signoff gates still need to run.","diagnostics":[{"code":"post-execution-verification-required"}],"nextActions":["verify-candidate-plan:post-execution"]}]}
-    """.utf8)
-    let rejectedPlansPath = ".xcircuite/runs/run-1/planning/rejected-plans.jsonl"
-    let rejectedPlansPayload = Data(#"{"schemaVersion":1,"rejectionID":"rejection-1","status":"rejected"}"#.utf8)
-    let editedNetlistPath = ".xcircuite/runs/run-1/planning/executions/plan-1/step-1/netlist.spice"
-    let editedNetlistPayload = Data("RC\nr1 in out r=1.5k\n.end\n".utf8)
-    let editReportPath = ".xcircuite/runs/run-1/planning/executions/plan-1/step-1/netlist-parameter-edit-report.json"
-    let editReportPayload = Data(#"{"schemaVersion":1,"stepID":"step-1","edits":[]}"#.utf8)
-
     try await createBlockedApprovalRun(root: root, runID: "run-1")
-    let store = await TestFlowInfrastructure.bound(to: root)
-    try FileManager.default.createDirectory(
-        at: root.appending(path: planningPath).deletingLastPathComponent(),
-        withIntermediateDirectories: true
-    )
-    try planningPayload.write(to: root.appending(path: planningPath), options: .atomic)
-    try problemPayload.write(to: root.appending(path: problemPath), options: .atomic)
-    try problemTranslationAuditPayload.write(to: root.appending(path: problemTranslationAuditPath), options: .atomic)
-    try candidatePlanPayload.write(to: root.appending(path: candidatePlanPath), options: .atomic)
-    try symbolicPlannerTracePayload.write(to: root.appending(path: symbolicPlannerTracePath), options: .atomic)
-    try parameterCandidatesPayload.write(to: root.appending(path: parameterCandidatesPath), options: .atomic)
-    try searchTracePayload.write(to: root.appending(path: searchTracePath), options: .atomic)
-    try selectionTracePayload.write(to: root.appending(path: selectionTracePath), options: .atomic)
-    try planVerificationPayload.write(to: root.appending(path: planVerificationPath), options: .atomic)
-    try rejectedPlansPayload.write(to: root.appending(path: rejectedPlansPath), options: .atomic)
-    try FileManager.default.createDirectory(
-        at: root.appending(path: editedNetlistPath).deletingLastPathComponent(),
-        withIntermediateDirectories: true
-    )
-    try editedNetlistPayload.write(to: root.appending(path: editedNetlistPath), options: .atomic)
-    try editReportPayload.write(to: root.appending(path: editReportPath), options: .atomic)
-    let reference = try await store.fileReference(
-        forProjectRelativePath: planningPath,
-        artifactID: "planning-action-domain-snapshot",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(reference, runID: "run-1", inProjectAt: root)
-    let problemReference = try await store.fileReference(
-        forProjectRelativePath: problemPath,
-        artifactID: "planning-problem",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(problemReference, runID: "run-1", inProjectAt: root)
-    let problemTranslationAuditReference = try await store.fileReference(
-        forProjectRelativePath: problemTranslationAuditPath,
-        artifactID: "planning-problem-translation-audit",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(problemTranslationAuditReference, runID: "run-1", inProjectAt: root)
-    let candidatePlanReference = try await store.fileReference(
-        forProjectRelativePath: candidatePlanPath,
-        artifactID: "planning-candidate-plan",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(candidatePlanReference, runID: "run-1", inProjectAt: root)
-    let symbolicPlannerTraceReference = try await store.fileReference(
-        forProjectRelativePath: symbolicPlannerTracePath,
-        artifactID: "planning-symbolic-planner-trace",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(symbolicPlannerTraceReference, runID: "run-1", inProjectAt: root)
-    let parameterCandidatesReference = try await store.fileReference(
-        forProjectRelativePath: parameterCandidatesPath,
-        artifactID: "planning-parameter-candidates",
-        kind: .other,
-        format: .text,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(parameterCandidatesReference, runID: "run-1", inProjectAt: root)
-    let searchTraceReference = try await store.fileReference(
-        forProjectRelativePath: searchTracePath,
-        artifactID: "planning-parameter-candidate-search-trace",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(searchTraceReference, runID: "run-1", inProjectAt: root)
-    let selectionTraceReference = try await store.fileReference(
-        forProjectRelativePath: selectionTracePath,
-        artifactID: "planning-parameter-candidate-selection-trace",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(selectionTraceReference, runID: "run-1", inProjectAt: root)
-    let planVerificationReference = try await store.fileReference(
-        forProjectRelativePath: planVerificationPath,
-        artifactID: "planning-plan-verification",
-        kind: .other,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(planVerificationReference, runID: "run-1", inProjectAt: root)
-    let rejectedPlansReference = try await store.fileReference(
-        forProjectRelativePath: rejectedPlansPath,
-        artifactID: "planning-rejected-plans",
-        kind: .other,
-        format: .text,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(rejectedPlansReference, runID: "run-1", inProjectAt: root)
-    let editedNetlistReference = try await store.fileReference(
-        forProjectRelativePath: editedNetlistPath,
-        artifactID: "candidate-step-1-edited-netlist",
-        kind: .netlist,
-        format: .spice,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(editedNetlistReference, runID: "run-1", inProjectAt: root)
-    let editReportReference = try await store.fileReference(
-        forProjectRelativePath: editReportPath,
-        artifactID: "candidate-step-1-netlist-parameter-edit-report",
-        kind: .report,
-        format: .json,
-        inProjectAt: root,
-        producerRunID: "run-1"
-    )
-    try await store.upsertRunArtifact(editReportReference, runID: "run-1", inProjectAt: root)
+    let bundler = await makeTestReviewBundler(projectRoot: root)
+    let workspaceID = try testWorkspaceID(for: root)
+    let before = try await bundler.makeReviewBundle(runID: "run-1", workspaceID: workspaceID)
+    let payloads = [
+        "planning-plan-verification": #"{"correctnessGateResults":[{"gateID":"g","status":"failed","summary":"s","diagnostics":[],"nextActions":["repair"]}]}"#,
+        "planning-problem": #"{"problemID":"problem-1"}"#,
+        "planning-rejected-plans": #"{"rejectionID":"rejection-1"}"#,
+    ]
+    for (artifactID, payload) in payloads {
+        try await writeRunArtifact(
+            Data(payload.utf8),
+            path: ".xcircuite/runs/run-1/planning/\(artifactID).json",
+            artifactID: artifactID,
+            root: root,
+            runID: "run-1"
+        )
+    }
 
-    let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
-        runID: "run-1",
-        workspaceID: try testWorkspaceID(for: root)
-    )
+    let after = try await bundler.makeReviewBundle(runID: "run-1", workspaceID: workspaceID)
 
-    let planningArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningActionDomain
-            && $0.binding.logicalID == "planning-action-domain-snapshot"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(planningPath)
-    })
-    #expect(planningArtifact.binding.kind == .other)
-    #expect(planningArtifact.binding.format == .json)
-    #expect(planningArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: planningPayload)))
-    #expect(planningArtifact.reference.byteCount == UInt64(planningPayload.count))
-    #expect(planningArtifact.integrity?.status == .verified)
-    let problemArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningProblem
-            && $0.binding.logicalID == "planning-problem"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(problemPath)
-    })
-    #expect(problemArtifact.binding.kind == .other)
-    #expect(problemArtifact.binding.format == .json)
-    #expect(problemArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: problemPayload)))
-    #expect(problemArtifact.reference.byteCount == UInt64(problemPayload.count))
-    #expect(problemArtifact.integrity?.status == .verified)
-    let problemTranslationAuditArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningProblemTranslationAudit
-            && $0.binding.logicalID == "planning-problem-translation-audit"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(problemTranslationAuditPath)
-    })
-    #expect(problemTranslationAuditArtifact.binding.kind == .other)
-    #expect(problemTranslationAuditArtifact.binding.format == .json)
-    #expect(problemTranslationAuditArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: problemTranslationAuditPayload)))
-    #expect(problemTranslationAuditArtifact.reference.byteCount == UInt64(problemTranslationAuditPayload.count))
-    #expect(problemTranslationAuditArtifact.integrity?.status == .verified)
-    let candidatePlanArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningCandidatePlan
-            && $0.binding.logicalID == "planning-candidate-plan"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(candidatePlanPath)
-    })
-    #expect(candidatePlanArtifact.binding.kind == .other)
-    #expect(candidatePlanArtifact.binding.format == .json)
-    #expect(candidatePlanArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: candidatePlanPayload)))
-    #expect(candidatePlanArtifact.reference.byteCount == UInt64(candidatePlanPayload.count))
-    #expect(candidatePlanArtifact.integrity?.status == .verified)
-    let symbolicPlannerTraceArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningSymbolicPlannerTrace
-            && $0.binding.logicalID == "planning-symbolic-planner-trace"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(symbolicPlannerTracePath)
-    })
-    #expect(symbolicPlannerTraceArtifact.binding.kind == .other)
-    #expect(symbolicPlannerTraceArtifact.binding.format == .json)
-    #expect(symbolicPlannerTraceArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: symbolicPlannerTracePayload)))
-    #expect(symbolicPlannerTraceArtifact.reference.byteCount == UInt64(symbolicPlannerTracePayload.count))
-    #expect(symbolicPlannerTraceArtifact.integrity?.status == .verified)
-    let parameterCandidatesArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningParameterCandidates
-            && $0.binding.logicalID == "planning-parameter-candidates"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(parameterCandidatesPath)
-    })
-    #expect(parameterCandidatesArtifact.binding.kind == .other)
-    #expect(parameterCandidatesArtifact.binding.format == .text)
-    #expect(parameterCandidatesArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: parameterCandidatesPayload)))
-    #expect(parameterCandidatesArtifact.reference.byteCount == UInt64(parameterCandidatesPayload.count))
-    #expect(parameterCandidatesArtifact.integrity?.status == .verified)
-    let searchTraceArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningParameterCandidateSearchTrace
-            && $0.binding.logicalID == "planning-parameter-candidate-search-trace"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(searchTracePath)
-    })
-    #expect(searchTraceArtifact.binding.kind == .other)
-    #expect(searchTraceArtifact.binding.format == .json)
-    #expect(searchTraceArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: searchTracePayload)))
-    #expect(searchTraceArtifact.reference.byteCount == UInt64(searchTracePayload.count))
-    #expect(searchTraceArtifact.integrity?.status == .verified)
-    let selectionTraceArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningParameterCandidateSelectionTrace
-            && $0.binding.logicalID == "planning-parameter-candidate-selection-trace"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(selectionTracePath)
-    })
-    #expect(selectionTraceArtifact.binding.kind == .other)
-    #expect(selectionTraceArtifact.binding.format == .json)
-    #expect(selectionTraceArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: selectionTracePayload)))
-    #expect(selectionTraceArtifact.reference.byteCount == UInt64(selectionTracePayload.count))
-    #expect(selectionTraceArtifact.integrity?.status == .verified)
-    let planVerificationArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningPlanVerification
-            && $0.binding.logicalID == "planning-plan-verification"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(planVerificationPath)
-    })
-    #expect(planVerificationArtifact.binding.kind == .other)
-    #expect(planVerificationArtifact.binding.format == .json)
-    #expect(planVerificationArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: planVerificationPayload)))
-    #expect(planVerificationArtifact.reference.byteCount == UInt64(planVerificationPayload.count))
-    #expect(planVerificationArtifact.integrity?.status == .verified)
-    let planningCorrectnessItem = try #require(bundle.reviewItems.first {
-        $0.kind == .planningCorrectness
-            && $0.itemID == "planning-correctness-post-execution-signoff"
-    })
-    #expect(planningCorrectnessItem.status == .needsReview)
-    #expect(planningCorrectnessItem.severity == .warning)
-    #expect(planningCorrectnessItem.diagnosticCodes == ["post-execution-verification-required"])
-    #expect(planningCorrectnessItem.artifactPaths == [reviewAvailabilityPath(planVerificationPath)])
-    #expect(planningCorrectnessItem.nextActionID == "verify-candidate-plan:post-execution")
-    let planningCorrectnessNextAction = try #require(bundle.summary.nextActions.first {
-        $0.kind == "verifyPlanningCorrectness"
-            && $0.actionID == "verify-candidate-plan:post-execution"
-    })
-    #expect(planningCorrectnessNextAction.severity == .warning)
-    #expect(planningCorrectnessNextAction.diagnosticCodes == ["post-execution-verification-required"])
-    let verifyAction = try #require(planningCorrectnessNextAction.suggestedActions.first)
-    #expect(verifyAction.id == "verify-candidate-plan.post-execution")
-    #expect(verifyAction.readiness == .requiresInput)
-    #expect(verifyAction.operation == .verifyCandidatePlan(scope: .postExecution))
-    #expect(verifyAction.runID == "run-1")
-    let translationAuditNextAction = try #require(bundle.summary.nextActions.first {
-        $0.kind == "repairPlanningCorrectness"
-            && $0.actionID == "audit-problem-translation"
-    })
-    #expect(translationAuditNextAction.severity == .warning)
-    #expect(translationAuditNextAction.diagnosticCodes == ["problem-translation-audit-required"])
-    let auditAction = try #require(translationAuditNextAction.suggestedActions.first)
-    #expect(auditAction.id == "audit-problem-translation")
-    #expect(auditAction.readiness == .ready)
-    #expect(auditAction.operation == .auditProblemTranslation)
-    #expect(auditAction.runID == "run-1")
-    let rejectedPlansArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningRejectedPlans
-            && $0.binding.logicalID == "planning-rejected-plans"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(rejectedPlansPath)
-    })
-    #expect(rejectedPlansArtifact.binding.kind == .other)
-    #expect(rejectedPlansArtifact.binding.format == .text)
-    #expect(rejectedPlansArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: rejectedPlansPayload)))
-    #expect(rejectedPlansArtifact.reference.byteCount == UInt64(rejectedPlansPayload.count))
-    #expect(rejectedPlansArtifact.integrity?.status == .verified)
-    let planningFeedbackItem = try #require(bundle.reviewItems.first {
-        $0.itemID == "planning-rejected-feedback"
-    })
-    #expect(planningFeedbackItem.kind == .diagnosticReview)
-    #expect(planningFeedbackItem.status == .needsReview)
-    #expect(planningFeedbackItem.severity == .warning)
-    #expect(planningFeedbackItem.diagnosticCodes == ["planning-rejected-feedback-available"])
-    #expect(planningFeedbackItem.artifactPaths == [reviewAvailabilityPath(rejectedPlansPath)])
-    #expect(planningFeedbackItem.nextActionID == "regenerate-candidate-plan-with-feedback")
-    let feedbackNextAction = try #require(bundle.summary.nextActions.first {
-        $0.kind == "regenerateCandidatePlanWithFeedback"
-            && $0.actionID == "regenerate-candidate-plan-with-feedback"
-    })
-    #expect(feedbackNextAction.severity == .warning)
-    #expect(feedbackNextAction.diagnosticCodes == ["planning-rejected-feedback-available"])
-    let feedbackAction = try #require(feedbackNextAction.suggestedActions.first)
-    #expect(feedbackAction.id == "generate-candidate-plan.with-rejected-feedback")
-    #expect(feedbackAction.readiness == .ready)
-    #expect(feedbackAction.operation == .generateCandidatePlan(
-        rejectedPlansArtifactID: "planning-rejected-plans"
-    ))
-    #expect(feedbackAction.runID == "run-1")
-    let editedNetlistArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningEditedNetlist
-            && $0.binding.logicalID == "candidate-step-1-edited-netlist"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(editedNetlistPath)
-    })
-    #expect(editedNetlistArtifact.binding.kind == .netlist)
-    #expect(editedNetlistArtifact.binding.format == .spice)
-    #expect(editedNetlistArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: editedNetlistPayload)))
-    #expect(editedNetlistArtifact.reference.byteCount == UInt64(editedNetlistPayload.count))
-    #expect(editedNetlistArtifact.integrity?.status == .verified)
-    let editReportArtifact = try #require(bundle.artifacts.first {
-        $0.purpose == .planningNetlistParameterEditReport
-            && $0.binding.logicalID == "candidate-step-1-netlist-parameter-edit-report"
-            && $0.binding.availabilityDescription == reviewAvailabilityPath(editReportPath)
-    })
-    #expect(editReportArtifact.binding.kind == .report)
-    #expect(editReportArtifact.binding.format == .json)
-    #expect(editReportArtifact.reference.digest.hexadecimalValue == (try TestContentDigester().sha256(data: editReportPayload)))
-    #expect(editReportArtifact.reference.byteCount == UInt64(editReportPayload.count))
-    #expect(editReportArtifact.integrity?.status == .verified)
+    #expect(after.reviewItems.map(\.itemID) == before.reviewItems.map(\.itemID))
+    for artifactID in payloads.keys {
+        let artifact = try #require(after.artifacts.first { $0.binding.logicalID == artifactID })
+        #expect(artifact.purpose == .runArtifact)
+        #expect(artifact.integrity?.status == .verified)
+        #expect(after.coverageRefs?.contains {
+            $0.artifactID == artifactID && $0.domain == "artifact"
+        } == true)
+    }
 }
 
 @Test func reviewBundlerProjectsRetainedCIHistoryForHumanAndAgentReview() async throws {
@@ -574,9 +267,9 @@ extension FlowRunLedgerSummaryTests {
     #expect(bundle.artifacts.contains { $0.purpose == .retainedCIRegressionBudget && $0.binding.availabilityDescription == reviewAvailabilityPath(budgetPath) })
     #expect(bundle.artifacts.contains { $0.purpose == .releaseEnvelope && $0.binding.availabilityDescription == reviewAvailabilityPath(releaseEnvelopePath) })
     let item = try #require(bundle.reviewItems.first {
-        $0.kind == .retainedHistory && $0.itemID == "review-retained-history"
+        $0.kind == .retainedHistory && $0.itemID == "retained-history"
     })
-    #expect(item.status == .needsRepair)
+    #expect(item.status == .failed)
     #expect(item.severity == .error)
     #expect(item.artifactPaths == [
         releaseEnvelopePath,
@@ -590,18 +283,17 @@ extension FlowRunLedgerSummaryTests {
     #expect(item.diagnosticCodes.contains("retained_ci_regression_budget_evidence_stale"))
     #expect(item.diagnosticCodes.contains("release-envelope-corpus-history-stale"))
     #expect(item.diagnosticCodes.contains("release-gate-requirement-blocked:retained-corpus-history"))
-    #expect(item.nextActionID == "repair-retained-history-evidence")
     #expect(bundle.coverageRefs?.contains {
         $0.domain == "retained-history"
             && $0.role == "retained-ci-regression-budget"
             && $0.path == reviewAvailabilityPath(budgetPath)
-            && $0.reviewItemIDs == ["review-retained-history"]
+            && $0.reviewItemIDs == ["retained-history"]
     } == true)
     #expect(bundle.coverageRefs?.contains {
         $0.domain == "release-gate"
             && $0.role == "release-envelope"
             && $0.path == reviewAvailabilityPath(releaseEnvelopePath)
-            && $0.reviewItemIDs == ["review-retained-history"]
+            && $0.reviewItemIDs == ["retained-history"]
     } == true)
 }
 
@@ -639,7 +331,7 @@ extension FlowRunLedgerSummaryTests {
     #expect(summaryArtifact.integrity?.status == .missingArtifact)
     #expect(bundle.reviewItems.contains {
         $0.kind == .artifactIntegrity
-            && $0.status == .needsRepair
+            && $0.status == .failed
             && $0.severity == .error
             && $0.stageID == "001-drc"
             && $0.artifactPaths == [reviewAvailabilityPath(summaryPath)]
@@ -724,7 +416,7 @@ extension FlowRunLedgerSummaryTests {
     #expect(summaryArtifact.integrity?.actualByteCount == UInt64(summaryPayload.count))
     #expect(bundle.reviewItems.contains {
         $0.kind == .artifactIntegrity
-            && $0.status == .needsRepair
+            && $0.status == .failed
             && $0.severity == .error
             && $0.artifactPaths.contains(reviewAvailabilityPath(summaryPath))
     })
@@ -794,7 +486,7 @@ extension FlowRunLedgerSummaryTests {
     ].contains(artifact.integrity?.status))
     #expect(bundle.reviewItems.contains {
         $0.kind == .artifactIntegrity
-            && $0.status == .needsRepair
+            && $0.status == .failed
             && $0.stageID == "001-drc"
             && $0.artifactPaths.contains(reviewAvailabilityPath(".xcircuite/runs/run-1/stages/001-drc/result.json"))
     })
@@ -810,7 +502,8 @@ extension FlowRunLedgerSummaryTests {
             runID: "run-1",
             stageID: "001-drc",
             verdict: .approved,
-            reviewer: "reviewer-1"
+            reviewer: "reviewer-1",
+            reviewerKind: .human
         )
     )
     var approval = try #require(
@@ -921,8 +614,6 @@ extension FlowRunLedgerSummaryTests {
     #expect(item.severity == .error)
     #expect(item.itemID.hasPrefix("invalid-stage-"))
     #expect(!item.itemID.contains(".."))
-    #expect(item.nextActionID?.contains("..") == false)
-    #expect(bundle.summary.nextActions.allSatisfy { !$0.actionID.contains("..") && !$0.actionID.contains("/") })
 }
 
 @Test func reviewBundlerReportsRecordedApprovalAsResumeItem() async throws {
@@ -937,6 +628,7 @@ extension FlowRunLedgerSummaryTests {
             stageID: "001-drc",
             verdict: .approved,
             reviewer: "reviewer-1",
+            reviewerKind: .human,
             note: "DRC report reviewed."
         )
     )
@@ -978,7 +670,7 @@ extension FlowRunLedgerSummaryTests {
     #expect(bundle.reviewItems.contains {
         $0.kind == .approvalGate
             && $0.status == .readyToResume
-            && $0.nextActionID == "001-drc-resume-run"
+            && $0.itemID == "001-drc-approval-recorded"
             && $0.artifactPaths.contains(reviewAvailabilityPath(".xcircuite/runs/run-1/approvals/001-drc.json"))
     })
     #expect(bundle.decisionActions?.map(\.decisionKind).contains(.waiver) == true)
@@ -998,7 +690,7 @@ extension FlowRunLedgerSummaryTests {
     } == true)
 }
 
-@Test func summarizerReportsArtifactCoverageRepairAction() async throws {
+@Test func summarizerReportsArtifactCoverageFailure() async throws {
     let root = try makeTemporaryRoot("agent-summary-artifact-coverage")
     defer { removeTemporaryRoot(root) }
     try await createArtifactCoverageFailureRun(root: root, runID: "run-1")
@@ -1009,19 +701,16 @@ extension FlowRunLedgerSummaryTests {
     )
 
     #expect(summary.status == .failed)
-    #expect(summary.nextActions.contains {
-        $0.kind == "repairArtifactCoverage"
-            && $0.actionID == "001-drc-repair-drc-artifacts"
-            && $0.stageID == "001-drc"
-            && $0.severity == .error
+    let stage = try #require(summary.stages.first { $0.stageID == "001-drc" })
+    #expect(stage.status == .failed)
+    #expect(stage.gates.contains {
+        $0.gateID == "drc-artifacts"
+            && $0.status == .failed
             && $0.diagnosticCodes == ["ARTIFACT_MANIFEST_OUTPUT_NOT_INDEXED"]
-    })
-    #expect(summary.nextActions.contains {
-        $0.kind == "inspectFailure" && $0.stageID == "001-drc"
     })
 }
 
-@Test func reviewBundlerReportsArtifactCoverageRepairItem() async throws {
+@Test func reviewBundlerReportsArtifactCoverageItem() async throws {
     let root = try makeTemporaryRoot("agent-review-artifact-coverage")
     defer { removeTemporaryRoot(root) }
     let summaryPath = ".xcircuite/runs/run-1/stages/001-drc/raw/drc-summary.json"
@@ -1034,16 +723,53 @@ extension FlowRunLedgerSummaryTests {
 
     #expect(bundle.reviewItems.contains {
         $0.kind == .artifactCoverage
-            && $0.status == .needsRepair
-            && $0.itemID == "001-drc-repair-drc-artifacts"
+            && $0.status == .failed
+            && $0.itemID == "001-drc-artifact-coverage-drc-artifacts"
             && $0.stageID == "001-drc"
             && $0.severity == .error
             && $0.diagnosticCodes == ["ARTIFACT_MANIFEST_OUTPUT_NOT_INDEXED"]
             && $0.artifactPaths.contains(reviewAvailabilityPath(summaryPath))
     })
+    let failure = try #require(bundle.reviewItems.first { $0.kind == .stageFailure })
+    #expect(failure.itemID == "001-drc-stage-failed")
+    #expect(failure.status == .failed)
+    #expect(failure.stageID == "001-drc")
 }
 
-@Test func summarizerReportsToolchainRepairAction() async throws {
+@Test func reviewBundlerReportsBlockedStage() async throws {
+    let root = try makeTemporaryRoot("agent-review-blocked-stage")
+    defer { removeTemporaryRoot(root) }
+    _ = try await makeTestOrchestrator(projectRoot: root).run(
+        request: FlowOperationRequest(
+            workspaceID: try testWorkspaceID(for: root),
+            runID: "run-1",
+            intent: "Report a blocked stage",
+            stages: [FlowStageDefinition(stageID: "001-drc", displayName: "DRC")]
+        ),
+        toolRegistry: ToolRegistry(),
+        healthResults: [:],
+        executors: [
+            SummaryStageExecutor(
+                stageID: "001-drc",
+                toolID: "native-drc",
+                status: .blocked,
+                gates: [FlowGateResult(gateID: "input-ready", status: .blocked)]
+            ),
+        ]
+    )
+
+    let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
+        runID: "run-1",
+        workspaceID: try testWorkspaceID(for: root)
+    )
+
+    let item = try #require(bundle.reviewItems.first { $0.kind == .stageBlocker })
+    #expect(item.itemID == "001-drc-stage-blocked")
+    #expect(item.status == .needsReview)
+    #expect(item.stageID == "001-drc")
+}
+
+@Test func summaryAndReviewReportToolTrustFailure() async throws {
     let root = try makeTemporaryRoot("agent-summary-toolchain")
     defer { removeTemporaryRoot(root) }
 
@@ -1086,12 +812,16 @@ extension FlowRunLedgerSummaryTests {
     #expect(summary.toolchain?.selectedToolIDs == [])
     #expect(summary.toolchain?.missingSelectionStageIDs == ["001-drc"])
     #expect(summary.toolchain?.rejectedEvaluationCount == 1)
-    #expect(summary.nextActions.contains {
-        $0.kind == "repairToolchain" && $0.stageID == "001-drc"
-    })
-    #expect(summary.nextActions.first {
-        $0.kind == "repairToolchain"
-    }?.diagnosticCodes.contains("MISSING_REQUIRED_EVIDENCE") == true)
+    let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
+        runID: "run-1",
+        workspaceID: try testWorkspaceID(for: root)
+    )
+    let item = try #require(bundle.reviewItems.first { $0.kind == .toolTrust })
+    #expect(item.itemID == "001-drc-tool-trust-failed")
+    #expect(item.stageID == "001-drc")
+    #expect(item.status == .failed)
+    #expect(item.severity == .error)
+    #expect(item.diagnosticCodes.contains("MISSING_REQUIRED_EVIDENCE"))
 }
 
 }

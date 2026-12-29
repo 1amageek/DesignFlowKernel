@@ -77,7 +77,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
         artifactReferences: [ArtifactReference]
     ) -> FlowRunGuardVerdict {
         var detectors: [FlowRunGuardVerdict.DetectorResult] = []
-        var requiredActions: [FlowRunGuardVerdict.RequiredAction] = []
 
         if detectorEnabled("budgetExceeded", profile: profile),
            !snapshot.budgetUsage.exceededBudgetIDs.isEmpty {
@@ -86,14 +85,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
                     "budgetExceeded",
                     severity: .warning,
                     reason: "loop budget exceeded: \(snapshot.budgetUsage.exceededBudgetIDs.joined(separator: ", "))"
-                )
-            )
-            requiredActions.append(
-                requiredAction(
-                    "reduce-scope",
-                    kind: "reduceScope",
-                    severity: .warning,
-                    reason: "Reduce loop scope or request a larger budget."
                 )
             )
         }
@@ -109,14 +100,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
                     artifactIDs: missing.compactMap(\.artifactID)
                 )
             )
-            requiredActions.append(
-                requiredAction(
-                    "produce-required-evidence",
-                    kind: "produceEvidence",
-                    severity: .warning,
-                    reason: "Run or attach the missing required evidence before continuing."
-                )
-            )
         }
 
         if detectorEnabled("staleEvidence", profile: profile),
@@ -130,14 +113,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
                     artifactIDs: stale.flatMap { item in item.artifactReferences.compactMap(\.artifactID) }
                 )
             )
-            requiredActions.append(
-                requiredAction(
-                    "rerun-stale-evidence",
-                    kind: "rerunVerification",
-                    severity: .warning,
-                    reason: "Refresh stale verification evidence."
-                )
-            )
         }
 
         if detectorEnabled("approvalRequired", profile: profile),
@@ -148,15 +123,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
                     "approvalRequired",
                     severity: severity,
                     reason: "human approval is \(snapshot.approvalState.status.rawValue)",
-                    diagnosticCodes: snapshot.approvalState.pendingStageIDs + snapshot.approvalState.rejectedStageIDs
-                )
-            )
-            requiredActions.append(
-                requiredAction(
-                    "request-human-approval",
-                    kind: "requestHumanApproval",
-                    severity: severity,
-                    reason: "Resolve pending or rejected approval before continuing.",
                     stageIDs: snapshot.approvalState.pendingStageIDs + snapshot.approvalState.rejectedStageIDs
                 )
             )
@@ -171,14 +137,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
                         severity: .warning,
                         reason: "failed diagnostics reached \(snapshot.diagnosticTrend.failedDiagnosticCount)",
                         diagnosticCodes: Array(snapshot.diagnosticTrend.repeatedCodes.keys).sorted()
-                    )
-                )
-                requiredActions.append(
-                    requiredAction(
-                        "inspect-tool-failures",
-                        kind: "inspectDiagnostics",
-                        severity: .warning,
-                        reason: "Inspect repeated tool failures before continuing."
                     )
                 )
             }
@@ -236,14 +194,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
                     reason: "design changed but no verification evidence is available"
                 )
             )
-            requiredActions.append(
-                requiredAction(
-                    "run-verification-after-change",
-                    kind: "runVerification",
-                    severity: .error,
-                    reason: "Generate verification evidence for the design changes."
-                )
-            )
         }
 
         if detectorEnabled("changeMagnitudeExceeded", profile: profile),
@@ -259,11 +209,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
         }
 
         let status = verdictStatus(snapshot: snapshot, detectors: detectors)
-        let suggestedActions = suggestedActions(
-            runID: runID,
-            profile: profile,
-            status: status
-        )
         return FlowRunGuardVerdict(
             verdictID: "guard-\(runID)",
             runID: runID,
@@ -272,8 +217,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
             status: status,
             generatedAt: generatedAt,
             triggeredDetectors: detectors,
-            requiredActions: stableUniqueRequiredActions(requiredActions),
-            suggestedActions: suggestedActions,
             artifactReferences: artifactReferences
         )
     }
@@ -294,57 +237,12 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
         return .continue
     }
 
-    private func suggestedActions(
-        runID: String,
-        profile: FlowAgentLoopProfile,
-        status: FlowRunGuardVerdict.Status
-    ) -> [FlowRunSuggestedAction] {
-        var actions = [
-            FlowRunSuggestedAction(
-                id: "summarize-run-loop",
-                readiness: .ready,
-                operation: .summarizeRunLoop,
-                runID: runID,
-                reason: "refresh loop snapshot"
-            ),
-            FlowRunSuggestedAction(
-                id: "inspect-run",
-                readiness: .ready,
-                operation: .inspectRun,
-                runID: runID,
-                reason: "inspect run ledger"
-            ),
-        ]
-        if status != .continue {
-            actions.append(
-                FlowRunSuggestedAction(
-                    id: "review-run",
-                    readiness: .ready,
-                    operation: .reviewRun,
-                    runID: runID,
-                    reason: "open human or Agent review bundle"
-                )
-            )
-        }
-        if !profile.requiredEvidence.isEmpty {
-            actions.append(
-                FlowRunSuggestedAction(
-                    id: "evaluate-run-guard",
-                    readiness: .ready,
-                    operation: .evaluateRunGuard,
-                    runID: runID,
-                    reason: "recompute guard verdict after evidence changes"
-                )
-            )
-        }
-        return actions
-    }
-
     private func detector(
         _ detectorID: String,
         severity: FlowRunGuardSeverity,
         reason: String,
         actionIDs: [String] = [],
+        stageIDs: [String] = [],
         artifactIDs: [String] = [],
         diagnosticCodes: [String] = []
     ) -> FlowRunGuardVerdict.DetectorResult {
@@ -353,26 +251,9 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
             severity: severity,
             reason: reason,
             actionIDs: actionIDs,
+            stageIDs: stableUnique(stageIDs),
             artifactIDs: stableUnique(artifactIDs),
             diagnosticCodes: stableUnique(diagnosticCodes)
-        )
-    }
-
-    private func requiredAction(
-        _ actionID: String,
-        kind: String,
-        severity: FlowRunGuardSeverity,
-        reason: String,
-        artifactIDs: [String] = [],
-        stageIDs: [String] = []
-    ) -> FlowRunGuardVerdict.RequiredAction {
-        FlowRunGuardVerdict.RequiredAction(
-            actionID: actionID,
-            kind: kind,
-            severity: severity,
-            reason: reason,
-            artifactIDs: stableUnique(artifactIDs),
-            stageIDs: stableUnique(stageIDs)
         )
     }
 
@@ -394,18 +275,6 @@ public struct DefaultFlowRunGuardEvaluator: Sendable {
             .filter { $0.value >= threshold }
             .map(\.key)
             .sorted()
-    }
-
-    private func stableUniqueRequiredActions(
-        _ actions: [FlowRunGuardVerdict.RequiredAction]
-    ) -> [FlowRunGuardVerdict.RequiredAction] {
-        var seen: Set<String> = []
-        var result: [FlowRunGuardVerdict.RequiredAction] = []
-        for action in actions where !seen.contains(action.actionID) {
-            seen.insert(action.actionID)
-            result.append(action)
-        }
-        return result
     }
 
     private func stableUnique(_ values: [String]) -> [String] {

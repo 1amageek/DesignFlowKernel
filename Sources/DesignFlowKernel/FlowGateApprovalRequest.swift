@@ -16,7 +16,7 @@ public struct FlowGateApprovalRequest: Sendable, Hashable, Codable {
         stageID: String,
         verdict: FlowGateApprovalVerdict,
         reviewer: String,
-        reviewerKind: FlowRunActor.Kind = .human,
+        reviewerKind: FlowRunActor.Kind,
         note: String = "",
         decidedAt: Date = Date()
     ) {

@@ -36,9 +36,6 @@ public struct FlowRunActionReducer: Sendable {
 
         var updated = ledger
         updated.actions.append(action)
-        if let selection = try FlowRunSuggestedActionSelection(record: action) {
-            updated.suggestedActionSelections.append(selection)
-        }
         return updated
     }
 }

@@ -92,8 +92,6 @@ extension FlowRunLedgerSummaryTests {
     #expect(summary.actionCount == 1)
     #expect(summary.approvalCount == 0)
     #expect(summary.diagnostics.contains { $0.code == "APPROVAL_PENDING" })
-    #expect(summary.nextActions.map(\.kind).contains("reviewDesignDiff"))
-    #expect(summary.nextActions.map(\.kind).contains("decideApproval"))
 }
 
 }

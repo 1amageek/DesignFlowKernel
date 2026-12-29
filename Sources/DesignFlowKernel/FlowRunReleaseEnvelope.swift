@@ -41,24 +41,22 @@ public struct FlowRunReleaseEnvelope: Sendable, Hashable, Codable {
         }
     }
 
-    @FlowSchemaVersion2 public var schemaVersion: Int
+    @FlowSchemaVersion3 public var schemaVersion: Int
     public var envelopeID: String
     public var runID: String
     public var status: Status
     public var decisionPacketValidation: FlowRunDecisionPacketValidationResult
     public var requirements: [Requirement]
     public var diagnostics: [FlowDiagnostic]
-    public var replayActions: [FlowRunSuggestedAction]
 
     public init(
-        schemaVersion: Int = 2,
+        schemaVersion: Int = 3,
         envelopeID: String,
         runID: String,
         status: Status,
         decisionPacketValidation: FlowRunDecisionPacketValidationResult,
         requirements: [Requirement],
-        diagnostics: [FlowDiagnostic] = [],
-        replayActions: [FlowRunSuggestedAction] = []
+        diagnostics: [FlowDiagnostic] = []
     ) {
         self.schemaVersion = schemaVersion
         self.envelopeID = envelopeID
@@ -67,6 +65,5 @@ public struct FlowRunReleaseEnvelope: Sendable, Hashable, Codable {
         self.decisionPacketValidation = decisionPacketValidation
         self.requirements = requirements
         self.diagnostics = diagnostics
-        self.replayActions = replayActions
     }
 }

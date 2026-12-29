@@ -15,7 +15,8 @@ struct ApprovalDuringExecutionExecutor: FlowStageExecutor {
                 runID: context.runID,
                 stageID: stage.stageID,
                 verdict: .approved,
-                reviewer: "reviewer-1"
+                reviewer: "reviewer-1",
+                reviewerKind: .human
             )
         )
         return FlowStageResult(

@@ -190,7 +190,7 @@ struct FlowLifecycleBoundaryTests {
             healthResults: [:], executors: executors)
         _ = try await makeTestApprovalRecorder(projectRoot: root).recordApproval(
             FlowGateApprovalRequest(workspaceID: try testWorkspaceID(for: root), runID: "run-review",
-                stageID: "review", verdict: .approved, reviewer: "reviewer"))
+                stageID: "review", verdict: .approved, reviewer: "reviewer", reviewerKind: .human))
         let request = FlowRunResumeRequest(workspaceID: try testWorkspaceID(for: root), runID: "run-review")
         let first = try await makeTestRunResumer(projectRoot: root).resumeRun(request: request,
             toolRegistry: ToolRegistry(), healthResults: [:], executors: executors)
@@ -215,7 +215,7 @@ struct FlowLifecycleBoundaryTests {
             toolRegistry: ToolRegistry(), healthResults: [:], executors: [executor])
         _ = try await makeTestApprovalRecorder(projectRoot: root).recordApproval(
             FlowGateApprovalRequest(workspaceID: try testWorkspaceID(for: root), runID: "run-scope",
-                stageID: "review", verdict: .approved, reviewer: "reviewer"))
+                stageID: "review", verdict: .approved, reviewer: "reviewer", reviewerKind: .human))
         let store = await TestFlowInfrastructure.bound(to: root)
         var ledger = try await store.loadRunLedger(runID: "run-scope")
         ledger.approvals[0].runID = "foreign-run"

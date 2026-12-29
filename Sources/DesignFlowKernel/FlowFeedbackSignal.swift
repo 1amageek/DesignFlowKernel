@@ -10,7 +10,6 @@ public struct FlowFeedbackSignal: Sendable, Hashable, Codable {
     public var residual: Double?
     public var affectedArtifactIDs: [String]
     public var affectedPaths: [String]
-    public var suggestedActions: [String]
     public var confidence: FlowEvidenceConfidence?
 
     public init(
@@ -23,7 +22,6 @@ public struct FlowFeedbackSignal: Sendable, Hashable, Codable {
         residual: Double? = nil,
         affectedArtifactIDs: [String] = [],
         affectedPaths: [String] = [],
-        suggestedActions: [String] = [],
         confidence: FlowEvidenceConfidence? = nil
     ) {
         self.signalID = signalID
@@ -35,7 +33,6 @@ public struct FlowFeedbackSignal: Sendable, Hashable, Codable {
         self.residual = residual
         self.affectedArtifactIDs = affectedArtifactIDs
         self.affectedPaths = affectedPaths
-        self.suggestedActions = suggestedActions
         self.confidence = confidence
     }
 }

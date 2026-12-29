@@ -24,6 +24,7 @@ struct FlowRunWaiverAndReleaseEvidenceTests {
                     stageID: "layout",
                     verdict: .waived,
                     reviewer: "operator",
+                    reviewerKind: .human,
                     note: ""
                 )
             )

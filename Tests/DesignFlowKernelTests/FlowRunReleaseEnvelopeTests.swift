@@ -352,9 +352,6 @@ extension FlowRunLedgerSummaryTests {
             && $0.status == .passed
             && $0.artifactIntegrity.first?.status == .verified
     })
-    #expect(result.envelope.replayActions.contains {
-        $0.operation == .buildReleaseEnvelope && $0.readiness == .ready && $0.runID == "run-1"
-    })
 
     struct Snapshot: FlowRunLedgerLoading {
         let ledger: FlowRunLedger

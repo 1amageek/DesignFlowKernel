@@ -1,7 +1,7 @@
 import Foundation
 
 public struct FlowRunLedgerSummary: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public let schemaVersion: Int
     public var runID: String
@@ -15,8 +15,6 @@ public struct FlowRunLedgerSummary: Sendable, Hashable, Codable {
     public var actionCount: Int
     public var approvalCount: Int
     public var diagnostics: [FlowDiagnostic]
-    public var nextActions: [FlowRunNextAction]
-    public var suggestedActionSelections: [FlowRunSuggestedActionSelection]
 
     public init(
         runID: String,
@@ -29,9 +27,7 @@ public struct FlowRunLedgerSummary: Sendable, Hashable, Codable {
         cancellationRequest: FlowRunCancellationRequest? = nil,
         actionCount: Int = 0,
         approvalCount: Int = 0,
-        diagnostics: [FlowDiagnostic] = [],
-        nextActions: [FlowRunNextAction] = [],
-        suggestedActionSelections: [FlowRunSuggestedActionSelection] = []
+        diagnostics: [FlowDiagnostic] = []
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.runID = runID
@@ -45,8 +41,6 @@ public struct FlowRunLedgerSummary: Sendable, Hashable, Codable {
         self.actionCount = actionCount
         self.approvalCount = approvalCount
         self.diagnostics = diagnostics
-        self.nextActions = nextActions
-        self.suggestedActionSelections = suggestedActionSelections
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -62,8 +56,6 @@ public struct FlowRunLedgerSummary: Sendable, Hashable, Codable {
         case actionCount
         case approvalCount
         case diagnostics
-        case nextActions
-        case suggestedActionSelections
     }
 
     public init(from decoder: Decoder) throws {
@@ -104,14 +96,6 @@ public struct FlowRunLedgerSummary: Sendable, Hashable, Codable {
         self.diagnostics = try container.decode(
             [FlowDiagnostic].self,
             forKey: .diagnostics
-        )
-        self.nextActions = try container.decode(
-            [FlowRunNextAction].self,
-            forKey: .nextActions
-        )
-        self.suggestedActionSelections = try container.decode(
-            [FlowRunSuggestedActionSelection].self,
-            forKey: .suggestedActionSelections
         )
     }
 }

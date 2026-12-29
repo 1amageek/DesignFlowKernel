@@ -54,7 +54,6 @@ public struct FlowEvaluationContext: Sendable, Hashable, Codable {
     public var relatedNetIDs: [String]
     public var layoutPorts: [String]
     public var schematicPorts: [String]
-    public var suggestedActions: [String]
     public var maximumMeasuredValue: Double?
     public var region: Region?
 
@@ -98,7 +97,6 @@ public struct FlowEvaluationContext: Sendable, Hashable, Codable {
         relatedNetIDs: [String] = [],
         layoutPorts: [String] = [],
         schematicPorts: [String] = [],
-        suggestedActions: [String] = [],
         maximumMeasuredValue: Double? = nil,
         region: Region? = nil
     ) {
@@ -141,7 +139,6 @@ public struct FlowEvaluationContext: Sendable, Hashable, Codable {
         self.relatedNetIDs = relatedNetIDs
         self.layoutPorts = layoutPorts
         self.schematicPorts = schematicPorts
-        self.suggestedActions = suggestedActions
         self.maximumMeasuredValue = maximumMeasuredValue
         self.region = region
     }

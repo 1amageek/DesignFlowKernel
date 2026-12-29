@@ -578,7 +578,7 @@ struct FlowRunLedgerCoordinatorTests {
     }
 
     @Test
-    func terminalRunAcceptsTypedAppendOnlySuggestedActionSelection() async throws {
+    func terminalRunAcceptsAppendOnlyAction() async throws {
         let runID = "run-terminal-decision"
         let store = InMemoryLedgerStore(ledger: try makeLedger(runID: runID))
         let coordinator = FlowRunLedgerCoordinator(persistence: store)
@@ -592,31 +592,16 @@ struct FlowRunLedgerCoordinatorTests {
             artifacts: []
         )
         let action = FlowRunActionRecord(
-            actionID: "select-review-action",
+            actionID: "note-after-run",
             runID: runID,
             actor: FlowRunActor(kind: .human, identifier: "reviewer"),
-            actionKind: FlowRunSuggestedActionSelection.actionKind,
-            status: .succeeded,
-            context: FlowRunActionContext(
-                suggestedAction: FlowRunActionContext.SuggestedAction(
-                    nextActionID: "review-failure",
-                    nextActionKind: "review",
-                    action: FlowRunSuggestedAction(
-                        id: "review-failure",
-                        readiness: .ready,
-                        operation: .reviewRun,
-                        runID: runID,
-                        reason: "Review the terminal failure evidence."
-                    )
-                )
-            )
+            actionKind: "caller.review-note",
+            status: .succeeded
         )
 
         let updated = try await coordinator.appendAction(action)
 
         #expect(updated.actions == [action])
-        #expect(updated.suggestedActionSelections.count == 1)
-        #expect(updated.suggestedActionSelections.first?.actionRecordID == action.actionID)
         #expect(updated.evidence?.artifacts == [])
 
         let repeated = try await coordinator.appendAction(action)
@@ -663,7 +648,6 @@ struct FlowRunLedgerCoordinatorTests {
         )) {
             try await coordinator.update(runID: runID) { ledger in
                 ledger.actions.removeAll()
-                ledger.suggestedActionSelections.removeAll()
             }
         }
     }

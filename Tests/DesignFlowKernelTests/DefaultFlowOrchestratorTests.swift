@@ -1012,7 +1012,6 @@ struct DefaultFlowOrchestratorTests {
         )
         #expect(summary.status == .cancelled)
         #expect(summary.cancellationRequest?.requestedBy == "reviewer-1")
-        #expect(summary.nextActions.contains { $0.kind == "reviewCancellation" })
 
         let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
             runID: "run-cancel",
@@ -1071,7 +1070,7 @@ struct DefaultFlowOrchestratorTests {
 
         let summary = DefaultFlowRunLedgerSummarizer().summarize(ledger)
         #expect(summary.status == .cancelled)
-        #expect(summary.nextActions.contains { $0.kind == "reviewCancellation" })
+        #expect(summary.cancellationRequest != nil)
         #expect(summary.latestProgressEvent?.kind == .runFinished)
 
         let bundle = try await makeTestReviewBundler(projectRoot: root).makeReviewBundle(
@@ -1426,6 +1425,7 @@ struct DefaultFlowOrchestratorTests {
                 stageID: "001-drc",
                 verdict: .approved,
                 reviewer: "reviewer-1",
+                reviewerKind: .human,
                 note: "approved after reviewing DRC"
             )
         )
@@ -1738,7 +1738,6 @@ struct DefaultFlowOrchestratorTests {
         let summary = DefaultFlowRunLedgerSummarizer().summarize(ledger)
         #expect(summary.stages.first?.attemptCount == 2)
         #expect(summary.stages.first?.retryCount == 1)
-        #expect(summary.nextActions.contains { $0.kind == "reviewRetryAttempts" })
 
         let manifest = try await TestFlowInfrastructure.bound(to: root).readJSON(
             FlowRunManifest.self,
@@ -2431,6 +2430,7 @@ struct ApprovalGateTests {
                 stageID: "001-drc",
                 verdict: .approved,
                 reviewer: "reviewer-1",
+                reviewerKind: .human,
                 note: "looks clean"
             )
         )
@@ -2478,6 +2478,7 @@ struct ApprovalGateTests {
                 stageID: "001-drc",
                 verdict: .rejected,
                 reviewer: "reviewer-1",
+                reviewerKind: .human,
                 note: "needs a wider rail"
             )
         )

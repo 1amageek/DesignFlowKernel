@@ -39,36 +39,17 @@ public struct FlowRunActionContext: Sendable, Hashable, Codable {
         }
     }
 
-    public struct SuggestedAction: Sendable, Hashable, Codable {
-        public var nextActionID: String
-        public var nextActionKind: String
-        public var action: FlowRunSuggestedAction
-
-        public init(
-            nextActionID: String,
-            nextActionKind: String,
-            action: FlowRunSuggestedAction
-        ) {
-            self.nextActionID = nextActionID
-            self.nextActionKind = nextActionKind
-            self.action = action
-        }
-    }
-
     public var iterationID: String?
     public var artifactEdit: ArtifactEdit?
     public var reviewDecision: ReviewDecision?
-    public var suggestedAction: SuggestedAction?
 
     public init(
         iterationID: String? = nil,
         artifactEdit: ArtifactEdit? = nil,
-        reviewDecision: ReviewDecision? = nil,
-        suggestedAction: SuggestedAction? = nil
+        reviewDecision: ReviewDecision? = nil
     ) {
         self.iterationID = iterationID
         self.artifactEdit = artifactEdit
         self.reviewDecision = reviewDecision
-        self.suggestedAction = suggestedAction
     }
 }

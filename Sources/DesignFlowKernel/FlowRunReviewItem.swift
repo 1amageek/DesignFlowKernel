@@ -9,18 +9,16 @@ public enum FlowRunReviewItemKind: String, Sendable, Hashable, Codable {
     case diagnosticReview
     case artifactIntegrity
     case artifactCoverage
-    case planningCorrectness
     case retainedHistory
     case runGuard
     case crossArtifactEvaluation
     case cancellation
-    case archiveOrContinue
 }
 
 public enum FlowRunReviewItemStatus: String, Sendable, Hashable, Codable {
     case needsReview
     case readyToResume
-    case needsRepair
+    case failed
     case informational
     case closed
 }
@@ -35,7 +33,6 @@ public struct FlowRunReviewItem: Sendable, Hashable, Codable {
     public var reason: String
     public var diagnosticCodes: [String]
     public var artifactPaths: [String]
-    public var nextActionID: String?
 
     public init(
         itemID: String,
@@ -46,8 +43,7 @@ public struct FlowRunReviewItem: Sendable, Hashable, Codable {
         title: String,
         reason: String,
         diagnosticCodes: [String] = [],
-        artifactPaths: [String] = [],
-        nextActionID: String? = nil
+        artifactPaths: [String] = []
     ) {
         self.itemID = itemID
         self.kind = kind
@@ -58,6 +54,5 @@ public struct FlowRunReviewItem: Sendable, Hashable, Codable {
         self.reason = reason
         self.diagnosticCodes = diagnosticCodes
         self.artifactPaths = artifactPaths
-        self.nextActionID = nextActionID
     }
 }

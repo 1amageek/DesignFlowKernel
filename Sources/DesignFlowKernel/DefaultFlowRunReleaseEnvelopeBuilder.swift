@@ -50,8 +50,7 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
             status: status(requirements: requirements, diagnostics: diagnostics),
             decisionPacketValidation: validation,
             requirements: requirements,
-            diagnostics: diagnostics,
-            replayActions: replayActions(runID: runID)
+            diagnostics: diagnostics
         )
         let artifact = try await persist(envelope, runID: runID, workspaceID: workspaceID)
         return FlowRunReleaseEnvelopeBuildResult(envelope: envelope, artifact: artifact)
@@ -859,27 +858,6 @@ public struct DefaultFlowRunReleaseEnvelopeBuilder: FlowRunReleaseEnvelopeBuildi
         case .blocked:
             .blocked
         }
-    }
-
-    private func replayActions(
-        runID: String
-    ) -> [FlowRunSuggestedAction] {
-        [
-            FlowRunSuggestedAction(
-                id: "validate-decision-packet",
-                readiness: .ready,
-                operation: .validateDecisionPacket,
-                runID: runID,
-                reason: "Rebuild the decision packet validation used by this release envelope."
-            ),
-            FlowRunSuggestedAction(
-                id: "build-release-envelope",
-                readiness: .ready,
-                operation: .buildReleaseEnvelope,
-                runID: runID,
-                reason: "Rebuild the release qualification envelope from current run artifacts."
-            ),
-        ]
     }
 
     private func persist(

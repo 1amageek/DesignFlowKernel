@@ -2,7 +2,7 @@ import CircuiteFoundation
 import Foundation
 
 public struct FlowRunLedger: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 4
+    public static let currentSchemaVersion = 5
 
     public var runID: String
     public var runManifest: FlowRunManifest
@@ -15,7 +15,6 @@ public struct FlowRunLedger: Sendable, Hashable, Codable {
     public var evidence: EvidenceManifest?
     public var artifacts: [FlowArtifactBinding]
     public var actions: [FlowRunActionRecord]
-    public var suggestedActionSelections: [FlowRunSuggestedActionSelection]
     public var approvals: [FlowApprovalRecord]
 
     public init(
@@ -30,7 +29,6 @@ public struct FlowRunLedger: Sendable, Hashable, Codable {
         evidence: EvidenceManifest? = nil,
         artifacts: [FlowArtifactBinding] = [],
         actions: [FlowRunActionRecord] = [],
-        suggestedActionSelections: [FlowRunSuggestedActionSelection] = [],
         approvals: [FlowApprovalRecord] = []
     ) {
         self.runID = runID
@@ -44,7 +42,6 @@ public struct FlowRunLedger: Sendable, Hashable, Codable {
         self.evidence = evidence
         self.artifacts = artifacts
         self.actions = actions
-        self.suggestedActionSelections = suggestedActionSelections
         self.approvals = approvals
     }
 
@@ -61,7 +58,6 @@ public struct FlowRunLedger: Sendable, Hashable, Codable {
         case evidence
         case artifacts
         case actions
-        case suggestedActionSelections
         case approvals
     }
 
@@ -89,10 +85,6 @@ public struct FlowRunLedger: Sendable, Hashable, Codable {
         evidence = try container.decodeIfPresent(EvidenceManifest.self, forKey: .evidence)
         artifacts = try container.decode([FlowArtifactBinding].self, forKey: .artifacts)
         actions = try container.decode([FlowRunActionRecord].self, forKey: .actions)
-        suggestedActionSelections = try container.decode(
-            [FlowRunSuggestedActionSelection].self,
-            forKey: .suggestedActionSelections
-        )
         approvals = try container.decode([FlowApprovalRecord].self, forKey: .approvals)
     }
 
@@ -110,7 +102,6 @@ public struct FlowRunLedger: Sendable, Hashable, Codable {
         try container.encodeIfPresent(evidence, forKey: .evidence)
         try container.encode(artifacts, forKey: .artifacts)
         try container.encode(actions, forKey: .actions)
-        try container.encode(suggestedActionSelections, forKey: .suggestedActionSelections)
         try container.encode(approvals, forKey: .approvals)
     }
 

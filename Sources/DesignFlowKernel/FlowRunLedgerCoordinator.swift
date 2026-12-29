@@ -36,7 +36,6 @@ public actor FlowRunLedgerCoordinator {
               ledger.evidence == nil,
               ledger.artifacts.isEmpty,
               ledger.actions.isEmpty,
-              ledger.suggestedActionSelections.isEmpty,
               ledger.approvals.isEmpty else {
             throw FlowRunLedgerPersistenceError.invalidInitialProjection(
                 runID: ledger.runID,
@@ -86,7 +85,6 @@ public actor FlowRunLedgerCoordinator {
         let originalProgressEvents = ledger.progressEvents
         let originalCancellationRequest = ledger.cancellationRequest
         let originalActions = ledger.actions
-        let originalSuggestedActionSelections = ledger.suggestedActionSelections
         let originalRevision = ledger.runManifest.revision
         let originalUpdatedAt = ledger.runManifest.updatedAt
         try mutation(&ledger)
@@ -95,26 +93,12 @@ public actor FlowRunLedgerCoordinator {
         }
         if originalManifest.status.isTerminal {
             let actionsAreAppendOnly = ledger.actions.starts(with: originalActions)
-            let selectionsAreAppendOnly = ledger.suggestedActionSelections.starts(
-                with: originalSuggestedActionSelections
-            )
-            let appendedActions = ledger.actions.dropFirst(originalActions.count)
-            let appendedSelections = ledger.suggestedActionSelections.dropFirst(
-                originalSuggestedActionSelections.count
-            )
-            let projectedSelections = try appendedActions.compactMap {
-                try FlowRunSuggestedActionSelection(record: $0)
-            }
             let immutableTerminalFields: [(String, Bool)] = [
                 ("plan", ledger.plan == originalPlan),
                 ("designDiff", ledger.designDiff == originalDesignDiff),
                 ("progressEvents", ledger.progressEvents == originalProgressEvents),
                 ("cancellationRequest", ledger.cancellationRequest == originalCancellationRequest),
                 ("actions", actionsAreAppendOnly),
-                (
-                    "suggestedActionSelections",
-                    selectionsAreAppendOnly && Array(appendedSelections) == projectedSelections
-                ),
             ]
             if let changed = immutableTerminalFields.first(where: { !$0.1 }) {
                 throw FlowRunLedgerPersistenceError.protectedProjectionMutation(
@@ -456,7 +440,7 @@ public actor FlowRunLedgerCoordinator {
         }
     }
 
-    /// Appends a typed action and its derived suggested-action selection.
+    /// Appends a typed action.
     ///
     /// Terminal analysis evidence remains immutable. Human or agent review
     /// decisions may be appended after terminalization without granting the
